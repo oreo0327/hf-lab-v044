@@ -1,0 +1,19 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>跨裝置同步操作手冊｜HF Lab</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="role.css"><link rel="stylesheet" href="studio.css"><script defer src="studio.js"></script></head><body data-hf-role="manual-cloud"><header><a href="index.html">返回工作台</a><h1>房間、同步與本機備援</h1></header><main>
+<section><h2>上線前的設定</h2><ol>
+<li>在 Firebase Console 建立一個實驗用專案，註冊 Web App。記下 Project settings 內的 Web App 設定。</li>
+<li>在 Authentication 啟用 Email/Password 和 Anonymous，於 Users 事先建立負責人的 Email/Password 帳號。組員用匿名登入，不需共用負責人密碼。</li>
+<li>建立 Realtime Database，選鎖定模式，再部署完整包的 <code>database.rules.json</code>。可於資料庫 Rules 貼入並發布，或以 <code>firebase deploy --only database --project 實際專案ID</code> 從含 <code>firebase.json</code> 的目錄部署。</li>
+<li>在 Authentication 的 Authorized domains 設定實際 GitHub Pages 主機名，例如 <code>研究帳號.github.io</code>。測試站同樣須使用 HTTPS 及正確網域。</li>
+<li>已有 Firebase 設定的網站，先部署新版資料庫規則並保留原有 <code>cloud-config.js</code>。初次設定時，將網站包的 <code>cloud-config.example.js</code> 複製至 <code>cloud-config.js</code>，填入實際 Web App 設定及 RTDB 頁面顯示的 URL。瀏覽器只需要公開 Web 設定，不使用 Admin SDK、服務帳戶金鑰或資料庫秘密。</li>
+<li>把網站部署包內容放到獨立測試 repository，再從 Settings → Pages 指向測試分支及根目錄。開啟首頁，確認網站載入、負責人可以登入，未批准的裝置無法取得房間設定。</li></ol>
+<p>公開網站只放程式和模型。研究資料、測試輸出、Firebase 專案私密憑證及管理備份留在適當的研究儲存空間。Firebase 使用量與服務上限請看專案主控台，測試房間結束後可備份並清理。</p>
+<p><a href="https://firebase.google.com/docs/web/setup">Firebase Web App</a> · <a href="https://firebase.google.com/docs/auth/web/start">Authentication</a> · <a href="https://firebase.google.com/docs/database/security">Realtime Database 權限</a> · <a href="https://firebase.google.com/docs/emulator-suite/connect_rtdb">本機模擬器</a></p></section>
+<section><h2>負責人與設備 SOP</h2><ol>
+<li>負責人登入後按「繼續上次實驗」，或輸入自己先前建立的房間代碼開啟。也可選擇量測模式後建立新房間。正式、前測、練習及 MVC 各使用自己的房間。分享加入網址、QR Code 或完整房間代碼。</li>
+<li>各操作員掃 QR 或開連結、選角色及送出請求。負責人逐一比對裝置並批准，同角色只指定一台主要裝置。批准後自動進入角色工作頁，並帶入已發布設定。觀察人員留在房間狀態頁。更換主要裝置前先保存資料並取消或完成本次。</li>
+<li>在原設定精靈完成受測者與貼片設定。正式量測先在本機匯入證據包並核對放行。最後按「建立並發布至所有設備」，等畫面確認 Firebase 已接受。MVC 發布同一貼片與肌群的次數及 A 嘗試。前測先選本項任務及裝置。</li>
+<li>各裝置核對自動帶入的量測版本、受測者、貼片、工作及檔名，確認版本後再回報準備完成。負責人可分別看到已套用、確認及準備。加入及切換試次都沿用原房間。</li>
+<li>負責人依序核對全員準備、鎖定、宣布開始。各設備實際操作錄製，再按前、獨立驗證及後同步流程。EMG 錄製由操作員從 FlexVolt 手動開始與回報。</li>
+<li>各裝置確認原檔已保存並另行備份。完成取放後依畫面送品質複核，資料整理員在本機核對及匯出正式合格資料，房間進度區分資料蒐集與分析資格。每個條件或受測者完成後另做備份。</li>
+<li>下一試次依原訂順序。同一預定次重測留原檔及原因。研究結束時下載雲端管理備份，關閉房間。確定研究資料及備份保留政策後才清理雲端紀錄。</li></ol></section>
+<section><h2>負責人兼任角色</h2><p>在即時控制中心選擇正面、側面、EMG／MVC 或資料整理。原角色頁會保留，正在取樣、錄影或保存的頁面維持顯示。利用房間內的「負責人管理」及各角色按鈕切換。相機量測時保持整個實驗網頁在前景。</p><p>空缺角色可用目前瀏覽器兼任。若已有組員負責，可查看工作設定，等本次量測離開鎖定階段後，再由負責人指定主要裝置。房間各角色有自己的版本確認、錄製和保存紀錄。</p></section><section><h2>連線中斷、復原與校時</h2><p>開始前如果離線，先重新連線並核對版本，或按「切換本機／JSON 備援」並與負責人確認試次與重測編號。已在錄製時維持本機快照、相機與資料保存。待同步狀態留在此瀏覽器的 IndexedDB，回到同房間且權限仍有效時才回送到原量測 ID。清除瀏覽器資料、換裝置或撤銷身分後，須另以本機原始檔與紀錄補核對。</p><p>雲端模式的 JSON 匯入收在「離線備援／進階功能」。若需使用，先切換本機／JSON 備援。負責人也可從進階功能下載目前設定 JSON。站點尚未設定 Firebase 時，可直接使用原本的本機錄製流程。重新連線前，本機待同步不代表伺服器已收到。若異常回報不能送出，保留原始包並告知負責人。</p><p>Firebase 數據提供實驗管理時間。EMG 與影像分析以原始時間戳、雙時鐘、前後錨點與獨立事件驗證。從負責人發出開始提示到各裝置真正開始之間可能有差距，應照原流程記錄，勿拿 Firebase 時鐘取代。</p></section></main></body></html>

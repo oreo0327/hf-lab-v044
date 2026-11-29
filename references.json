@@ -1,0 +1,276 @@
+[
+  {
+    "id": "seniam-ad",
+    "by": "SENIAM",
+    "title": "Sensor Locations · Deltoideus Anterior",
+    "year": null,
+    "url": "https://seniam.org/deltoideusanterior.html",
+    "date": "2026-11-30",
+    "section": "Recommended sensor placement procedure",
+    "claim": "肩峰前下約一指寬、方向朝拇指、中心距 20 mm",
+    "scope": "表面電極定位",
+    "limit": "位置指引與臨床測試敘述不能直接替代本研究 MVC 姿勢；透過官方頁索引核對。",
+    "category": "A",
+    "tasks": [
+      "electrode",
+      "signal",
+      "mvc"
+    ]
+  },
+  {
+    "id": "seniam-ut",
+    "by": "SENIAM",
+    "title": "Sensor Locations · Trapezius Descendens",
+    "year": null,
+    "url": "https://seniam.org/trapeziusdescendens.html",
+    "date": "2026-11-30",
+    "section": "Recommended sensor placement procedure",
+    "claim": "肩峰與 C7 棘突中點、沿連線方向、中心距 20 mm",
+    "scope": "上斜方肌表面雙極電極",
+    "limit": "固定、姿勢及個別皮膚準備要記錄；透過官方頁索引核對。",
+    "category": "A",
+    "tasks": [
+      "electrode",
+      "signal",
+      "mvc"
+    ]
+  },
+  {
+    "id": "seniam-fix",
+    "by": "SENIAM",
+    "title": "Fixation recommendation",
+    "year": null,
+    "url": "https://www.seniam.org/fixation.htm",
+    "date": "2026-11-30",
+    "section": "Fixation",
+    "claim": "固定電極與導線以降低移動",
+    "scope": "表面 EMG 的實務準備",
+    "limit": "指定固定頁直連逾時。兩肌群官方 sensor location 頁的 Fixation on the skin 欄可核對所述雙面貼／固定環；其餘內容未引用。",
+    "category": "A",
+    "tasks": [
+      "electrode"
+    ]
+  },
+  {
+    "id": "cede-norm",
+    "by": "Besomi et al. / ISEK–CEDE",
+    "title": "Consensus for experimental design in electromyography · Amplitude normalization matrix",
+    "year": 2020,
+    "url": "https://doi.org/10.1016/j.jelekin.2020.102438",
+    "date": "2026-11-30",
+    "section": "Standardized isometric MVC（矩陣方法 2）",
+    "claim": "用標準化等長 MVC 作為振幅正規化參考，並說明未能與原任務完全匹配的條件",
+    "scope": "EMG 振幅正規化",
+    "limit": "官方條目 21 對應標準化等長 MVC。任務內峰值／平均振幅是另一方法。4／3／3 秒、60 秒、三次及 500 ms 依本研究 SOP。",
+    "category": "A",
+    "tasks": [
+      "mvc",
+      "quality",
+      "r"
+    ],
+    "mirror": "https://cede.isek.org/method_detail/21/"
+  },
+  {
+    "id": "cede-check",
+    "by": "Besomi et al. / ISEK–CEDE",
+    "title": "Checklist for reporting and critically appraising studies using EMG",
+    "year": 2024,
+    "url": "https://cede.isek.org/matrix/cede-check/",
+    "date": "2026-11-30",
+    "section": "Task, electrode setup, acquisition and processing",
+    "claim": "記錄任務、電極配置、採集及前處理",
+    "scope": "研究報告與可重現性",
+    "limit": "研究品質由本研究門檻及稽核判定。",
+    "category": "A",
+    "tasks": [
+      "electrode",
+      "signal",
+      "quality",
+      "r"
+    ]
+  },
+  {
+    "id": "pose",
+    "by": "Ultralytics",
+    "title": "Pose Estimation with Ultralytics YOLO",
+    "year": null,
+    "url": "https://docs.ultralytics.com/tasks/pose/",
+    "date": "2026-11-30",
+    "section": "Pose task output",
+    "claim": "模型輸出影像關鍵點及信心資料",
+    "scope": "本機二維關鍵點",
+    "limit": "官方頁描述一般輸出，本專案使用保留的 YOLO11n 權重；信心或 FPS 不能證明角度精度。",
+    "category": "D",
+    "tasks": [
+      "camera",
+      "angle",
+      "yolo"
+    ]
+  },
+  {
+    "id": "web-wcag",
+    "by": "W3C",
+    "title": "Web Content Accessibility Guidelines 2.2",
+    "year": 2024,
+    "url": "https://www.w3.org/TR/WCAG22/",
+    "date": "2026-11-30",
+    "section": "1.4.1, 1.4.3, 2.1.1, 2.5.8",
+    "claim": "文字對比、非色彩提示、鍵盤操作與目標尺寸",
+    "scope": "網站操作",
+    "limit": "技術與介面標準，不是量測精度標準。",
+    "category": "D",
+    "tasks": [
+      "camera",
+      "yolo",
+      "quality"
+    ]
+  },
+  {
+    "id": "flexvolt",
+    "by": "FlexVolt / brendan-flynn",
+    "title": "FlexVolt companion application",
+    "year": null,
+    "url": "https://github.com/brendan-flynn/FlexVolt",
+    "date": "2026-11-30",
+    "section": "README and application repository",
+    "claim": "FlexVolt app 獨立錄製，網站解析既有 TXT",
+    "scope": "搭配研究前測匯出規格",
+    "limit": "目前沒有在實機驗證網站直接開始／停止 FlexVolt 的介面。",
+    "category": "D",
+    "tasks": [
+      "signal",
+      "mvc",
+      "collection"
+    ]
+  },
+  {
+    "id": "afex",
+    "by": "Henrik Singmann et al.",
+    "title": "afex reference manual",
+    "year": null,
+    "url": "https://cran.r-project.org/web/packages/afex/refman/afex.html",
+    "date": "2026-11-30",
+    "section": "aov_car, nice and emmeans",
+    "claim": "GG 校正、廣義 eta² 與 emmeans 整合",
+    "scope": "R 實作選項",
+    "limit": "資料統計單位與排除規則來自研究設計。",
+    "category": "D",
+    "tasks": [
+      "r"
+    ]
+  },
+  {
+    "id": "r-padjust",
+    "by": "R Core Team",
+    "title": "Adjust P-values for Multiple Comparisons",
+    "year": null,
+    "url": "https://stat.ethz.ch/R-manual/R-devel/library/stats/html/p.adjust.html",
+    "date": "2026-11-30",
+    "section": "Holm method",
+    "claim": "R 提供 Holm 多重比較修正",
+    "scope": "事後比較",
+    "limit": "使用哪一群比較由現有 R 程式界定。",
+    "category": "D",
+    "tasks": [
+      "r"
+    ]
+  },
+  {
+    "id": "hf-sop",
+    "by": "HF Lab",
+    "title": "研究操作與品質門檻，沿用 v0.4.3",
+    "year": 2026,
+    "url": "manual.html",
+    "date": "2026-11-30",
+    "section": "角度、MVC、同步與正式取放",
+    "claim": "10 秒基線、0／45／90 校驗、MVC 4／3／3 秒／60 秒／三次及 500 ms；三事件同步、原訂條件順序及品質門檻",
+    "scope": "本研究 SOP、保留方法版本",
+    "limit": "角度精度、同步殘差、MVC 重複性須取得實測與指導教師核對。",
+    "category": "B",
+    "tasks": [
+      "camera",
+      "angle",
+      "signal",
+      "mvc",
+      "baseline",
+      "sync",
+      "formal",
+      "quality",
+      "r"
+    ]
+  },
+  {
+    "id": "hf-pilot",
+    "by": "HF Lab",
+    "title": "第二階段前測與證據",
+    "year": 2026,
+    "url": "pilot.html",
+    "date": "2026-11-30",
+    "section": "證據核對及待實測項目",
+    "claim": "校驗、獨立同步事件、EMG 訊號品質及有效 %MVC 須由前測驗證",
+    "scope": "待前測驗證",
+    "limit": "前測舊 Excel 沒有量角器實測，不能作為角度精度真值。",
+    "category": "C",
+    "tasks": [
+      "angle",
+      "mvc",
+      "sync",
+      "quality"
+    ]
+  },
+  {
+    "id": "rtdb",
+    "by": "Google Firebase",
+    "title": "Realtime Database Security Rules",
+    "year": null,
+    "url": "https://firebase.google.com/docs/database/security",
+    "date": "2026-11-30",
+    "section": "Authentication, read/write and validate",
+    "claim": "房間讀寫與狀態轉換應由伺服器規則守門",
+    "scope": "設定同步與權限",
+    "limit": "伺服器狀態時間不作量測校時。",
+    "category": "D",
+    "tasks": [
+      "create",
+      "join",
+      "switch",
+      "collection"
+    ]
+  },
+  {
+    "id": "multimedia-segments",
+    "by": "Rey、Beege 等",
+    "title": "A Meta-analysis of the Segmenting Effect",
+    "year": 2019,
+    "url": "https://doi.org/10.1007/s10648-018-9456-4",
+    "section": "Abstract and moderators",
+    "claim": "以有意義片段與可操作步驟呈現教學，由學習者控制進度。",
+    "scope": "教學介面",
+    "limit": "成效依內容與學習者而不同，本站尚未驗證學習成效。",
+    "category": "A",
+    "tasks": [
+      "create",
+      "angle",
+      "mvc",
+      "training"
+    ],
+    "date": "2026-11-30"
+  },
+  {
+    "id": "learning-game",
+    "by": "Sailer 與 Homner",
+    "title": "The Gamification of Learning: a Meta-analysis",
+    "year": 2020,
+    "url": "https://doi.org/10.1007/s10648-019-09498-w",
+    "section": "Abstract and moderators",
+    "claim": "進度路線及協作回饋可作為教學設計，應保留研究場域的規則。",
+    "scope": "新手教學與流程回饋",
+    "limit": "不同環境的效果有差異，沒有證據顯示本站的角色動畫能提高量測品質。不在正式量測中用排行榜或動畫引導受測者。",
+    "category": "A",
+    "tasks": [
+      "create",
+      "training"
+    ],
+    "date": "2026-11-30"
+  }
+]
