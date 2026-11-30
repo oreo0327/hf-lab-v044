@@ -10,6 +10,8 @@
   const embedded=params.get('embedded')==='1'&&window.parent!==window;
   if(embedded)document.body.classList.add('embedded-role');
   const workspace=window.HFOwnerWorkspace;
+  const requestedRole=params.get('workspace');
+  let workspaceBooted=false;
   let session,room='',userid=null,connected=false,usingLocal=false,unsubs=[],view={},observed=null,member=null,me=null;
   let auth,db,flushing=false,presence=false,presenceToken=null,switchToken=0,lastSync=null,approved=false;
   let recentRoom=null, redirecting=false, publishing=false, changingSession=false, registeringReceipt=null, applyTask=null;
@@ -46,19 +48,23 @@
     '<div id="cloudForms"><div id="cloudCredentials"><label>負責人 Firebase 帳號<input id="cloudEmail" type="email" autocomplete="username"></label>'+
     '<label>密碼<input id="cloudPassword" type="password" autocomplete="current-password"></label><button type="button" id="cloudLogin">負責人登入</button></div>'+
     '<button type="button" id="cloudResume" hidden>繼續上次實驗</button><label>房間代碼<input id="cloudRoom" type="text" spellcheck="false" autocomplete="off"></label><label>加入角色<select id="cloudRole"></select></label>'+
-    '<div class="buttons"><button type="button" id="cloudJoin">提出加入或開啟房間</button><button id="cloudStaffAccept" type="button" class="secondary" hidden>接受共同管理邀請</button><button type="button" id="cloudLogout" class="secondary">登出</button><button type="button" id="cloudLocal" class="secondary">切換本機／JSON 備援</button></div>'+
-    '<div id="cloudCreate"><label>房間量測模式<select id="cloudMode"></select></label><button type="button" id="cloudNew">建立房間</button></div></div>'+
+    '<div class="buttons"><button type="button" id="cloudJoin">提出加入或開啟房間</button><button id="cloudStaffAccept" type="button" class="secondary" hidden>接受共同管理邀請</button><button type="button" id="cloudLeave" class="secondary" hidden>離開工作區</button><button type="button" id="cloudLogout" class="secondary">登出</button><button type="button" id="cloudLocal" class="secondary">切換本機／JSON 備援</button></div>'+
+    '<div id="cloudCreate"><label>協作方式<select id="cloudCreateCollaboration"></select></label><label>房間量測模式<select id="cloudMode"></select></label><button type="button" id="cloudNew">建立房間</button></div></div>'+
     '<section id="cloudRoomView" hidden><h3 id="cloudRoomTitle"></h3><p id="cloudTask"></p><p id="cloudPlan"></p><p id="cloudVersions"></p><p id="cloudAwait"></p><p id="cloudModeStatus"></p>'+
     '<div id="cloudNames"></div><div id="cloudDevices"></div><details id="cloudDiagnostics" data-pro-only><summary>設定識別與稽核</summary><p id="cloudStamp"></p><p id="cloudRows"></p></details>'+
     '<div id="cloudOperator" hidden><div class="buttons"><button type="button" data-report="ack">接收並確認版本</button><button type="button" data-report="ready">我的設備已準備</button><button type="button" data-report="recording">回報錄製開始</button><button type="button" data-report="ended">回報錄製結束</button><button type="button" data-report="saved">確認本機檔案已保存</button><button type="button" data-report="backed">確認另行備份完成</button><button type="button" data-report="fault">回報異常</button><button type="button" data-report="review">回報需複核</button></div></div>'+
-    '<div id="cloudLeader" hidden><div id="cloudInvitation"></div><div id="cloudMembers"></div><p id="cloudProgress"></p>'+
+    '<div id="cloudLeader" hidden><label>房間協作方式<select id="cloudCollaboration"></select></label><p id="cloudCollaborationHint"></p><details id="cloudTeam"><summary>邀請與分配組員</summary><div id="cloudInvitation"></div><div id="cloudMembers"></div></details><p id="cloudProgress"></p>'+
     '<div id="cloudRoleSwitch" class="buttons"></div><p id="cloudRoleHint" role="status"></p>'+
     '<details id="cloudStaff"><summary>共同負責人與安全交接</summary><label>對方 Firebase UID<input id="cloudStaffId" autocomplete="off"></label><button type="button" id="cloudStaffInvite">邀請共同管理</button><div id="cloudStaffList"></div></details>'+
-    '<p>從設定精靈建立並發布。設備確認及準備完成後，再鎖定並宣布開始。</p><div class="buttons"><button type="button" id="cloudNext">發布下一預定次</button><button type="button" id="cloudRedoPlan">發布重測設定</button></div>'+
+    '<p>從設定精靈建立並發布。設備確認及準備完成後，再鎖定並宣布開始。</p><div class="buttons"><button type="button" id="cloudLock">確認必要設備並鎖定</button><button type="button" id="cloudFinish">完成本次並準備下一次</button><button type="button" id="cloudNext">發布下一預定次</button><button type="button" id="cloudRedoPlan">發布重測設定</button></div>'+
     '<label>狀態原因（取消或要求重測必填）<select id="cloudReason"></select></label><div class="buttons" id="cloudTransitions"></div>'+
     '<div class="buttons"><button type="button" id="cloudBackup">下載雲端管理紀錄</button><button type="button" id="cloudClose">關閉房間</button><button type="button" id="cloudPurge" class="danger">刪除已關閉的房間</button></div></div></section>'+
-    '<p id="cloudMessage" role="status"></p><p id="cloudPending"></p><a href="manual-cloud.html">房間與本機備援手冊</a></details>';
+    '<p id="cloudMessage" role="status"></p><p id="cloudPending"></p><button type="button" id="cloudRetry" class="secondary" hidden>重新同步待傳紀錄</button> <a href="manual-cloud.html">房間與本機備援手冊</a></details>';
   for(const [key,label] of Object.entries(C.roles))by('cloudRole').add(option(key,label));
+  for(const id of ['cloudCreateCollaboration','cloudCollaboration']){
+    for(const [key,label] of Object.entries(C.collaboration))by(id).add(option(key,label));
+    by(id).value='flex';
+  }
   for(const [key,label] of Object.entries(M.modes))by('cloudMode').add(option(key,label));
   for(const [key,label] of Object.entries({none:'請選原因',equipment:'設備異常',quality:'品質不符',operator:'操作中斷',setup:'設定錯誤',network:'網路問題',other:'其他（另記本機）'}))by('cloudReason').add(option(key,label));
   by('cloudRole').value=C.roles[rolePage]?rolePage:'observer';
@@ -71,6 +77,26 @@
   by('cloudCredentials').hidden=rolePage!=='leader';
   by('cloudCreate').hidden=true;
   if(urlRoom)by('cloudOpen').open=true;
+  const switchMenu=document.createElement('details');
+  switchMenu.className='owner-workspace-menu';
+  switchMenu.hidden=true;
+  switchMenu.innerHTML='<summary>切換負責人工作區</summary><div class="buttons"></div><p role="status"></p>';
+  if(rolePage!=='leader')panel.before(switchMenu);
+  for(const [role,label] of Object.entries({leader:'負責人管理',front:'正面攝影',side:'側面攝影',emg:'EMG／MVC',data:'資料整理',helper:'現場實驗協助'})){
+    const control=button(switchMenu.querySelector('.buttons'),label,()=>{
+      if(embedded){
+        window.parent.postMessage({type:'hf-owner-workspace',role,room},location.origin);
+        return;
+      }
+      if(recordingSnapshot||window.HFWizard?.captureBusy?.()||window.HFActiveEMG?.busy?.()){
+        switchMenu.querySelector('[role=status]').textContent='此工作區仍在錄製或保存中，請完成後再切換。';return;
+      }
+      const url=new URL(pageLink('leader',room));
+      if(role!=='leader')url.searchParams.set('workspace',role);
+      location.assign(url.href);
+    });
+    if(role===rolePage)control.setAttribute('aria-current','page');
+  }
   const error=e=>{
     const detail=e?.message||String(e);
     message('⚠ '+(/permission.?denied/i.test(detail)?'Firebase 拒絕操作。請核對房間權限、主要裝置、版本與目前階段。':detail));
@@ -112,7 +138,7 @@
       '⚠ 資料庫離線或尚未連線。';
   }
   function assertOnline(){if(!net())throw Error('尚未連線，請稍後再試。');}
-  const sessionActions=['cloudResume','cloudJoin','cloudNew','cloudLogout','cloudLocal','cloudClose','cloudPurge'];
+  const sessionActions=['cloudResume','cloudJoin','cloudNew','cloudLeave','cloudLogout','cloudLocal','cloudClose','cloudPurge'];
   const action=(id,callback)=>{
     const b=by(id), changesSession=sessionActions.includes(id);
     b.onclick=async()=>{
@@ -144,7 +170,7 @@
       registeredPresence=ref;presence=true;
     }catch(e){if(net())error(e);}finally{if(key===presenceToken)presenceToken=null;}
   }
-  const watched=['meta','control','plans','primary','presence','reports','history'];
+  const watched=['meta','control','plans','primary','presence','reports','history','artifacts'];
   function watchRoom(id){
     if(!C.roomOK(id))throw Error('請貼上完整房間代碼（32 個十六進位字元）。');
     if(room!==id){changingRoom();workspace?.reset();}
@@ -298,9 +324,17 @@
     assertOnline();changingRoom();if(!me||me.isAnonymous)throw Error('請先用持續身分的 Firebase 帳號登入。');
     message('正在建立房間…');
     const id=C.random();
-    await F.set(F.ref(db,'rooms/'+id+'/meta'),{owner:me.uid,mode:by('cloudMode').value,open:true,at:stamps()});
+    await F.set(F.ref(db,'rooms/'+id+'/meta'),{owner:me.uid,mode:by('cloudMode').value,open:true,at:stamps(),collaboration:by('cloudCreateCollaboration').value});
     await openOwned(id);await audit('create',me.uid,id);message('✓ 伺服器已建立房間。');
   });
+  by('cloudCollaboration').onchange=async()=>{
+    try{
+      assertOnline();
+      if(!isOwner())throw Error('只有房間負責人可更新協作方式。');
+      await F.update(path('meta'),{collaboration:by('cloudCollaboration').value});
+      message('✓ Firebase 已確認協作方式。');
+    }catch(e){error(e);render();}
+  };
   action('cloudJoin',async()=>{
     const id=by('cloudRoom').value.trim().toLowerCase();
     if(id!==room)changingRoom();
@@ -317,6 +351,11 @@
     const existing=await F.get(path('requests/'+me.uid)).then(s=>s.val());
     if(!existing)await F.set(path('requests/'+me.uid),{role:by('cloudRole').value,at:stamps()});
     message('✓ 伺服器已收到加入請求。等待負責人批准。');
+  });
+  action('cloudLeave',async()=>{
+    changingRoom();
+    if(connected)await deactivatePresence();
+    location.assign(new URL('index.html',location.href).href);
   });
   action('cloudLogout',async()=>{
     changingRoom();workspace?.reset();
@@ -359,14 +398,21 @@
   window.HFCloud.ownerRoom=()=>leaderCloud()?room:null;
   action('cloudNext',()=>{
     if(phase()!=='complete')throw Error('本次完成後才能發布下一個預定試次。');
-    return publish(C.advancePlan(observed.config));
+    const p=observed.config;
+    if(p.measurement_mode==='mvc'&&p.mvc_round===3){
+      const muscle=p.muscle==='AD'?'UT':'AD';
+      const next={...p,muscle,mvc_round:1,mvc_attempt:1};
+      if(C.modeProgress(next,view.plans,view.history))throw Error('另一肌群已有蒐集紀錄。請在設定精靈確認下一個量測。');
+      return publish(next);
+    }
+    return publish(C.advancePlan(p));
   });
   action('cloudRedoPlan',()=>{
     if(!['redo','cancelled'].includes(phase()))throw Error('先標記取消或需重測，並保留原因。');
     return publish(C.advancePlan(observed.config,true));
   });
-  async function transition(next){
-    assertOnline();const current=view.control, roomId=room;
+  async function transition(next,current=view.control){
+    assertOnline();const roomId=room;
     const reason=by('cloudReason').value;
     const destination=C.change(current,next,reason==='none'?'':reason,stamps());
     const result=await F.runTransaction(path('control',roomId),old=>old===null||C.same(old,current)&&old.step===current.step?destination:undefined,{applyLocally:false});
@@ -375,7 +421,40 @@
     if(!(await F.get(historyRef)).exists())await F.set(historyRef,{at:stamps(),step:destination.step,reason:destination.reason});
     await F.set(path('timeline/'+current.id+'/'+destination.step,roomId),{at:stamps(),phase:next,reason:destination.reason});
     by('cloudReason').value='none';message('✓ 伺服器已確認「'+C.states[next]+'」。');
+    return {...destination,at:Date.now()};
   }
+  action('cloudLock',async()=>{
+    const currentRoom=room, current=view.control;
+    if(!ownerRoom()||!['published','ready'].includes(current?.phase))throw Error('請先發布並確認本次必要設備。');
+    const ready=current.phase==='published'?await transition('ready',current):current;
+    if(currentRoom!==room)throw Error('房間已切換，請回原房間確認設定。');
+    await transition('locked',ready);
+  });
+  function missingSaved(p,reports,files){
+    return C.requirements(p).filter(role=>{
+      const actor=view.primary?.[role], stages=reports?.[actor];
+      if(p.measurement_mode!=='mvc')return !stages?.saved;
+      if(p.mvc_round<3)return !stages?.mvic&&!stages?.saved;
+      return !stages?.saved||!stages?.mvic||!files?.[actor]?.ref?.localSaved||!files?.[actor]?.pack?.localSaved;
+    });
+  }
+  action('cloudFinish',async()=>{
+    assertOnline();
+    const currentRoom=room, initial=view.control, config=observed?.config;
+    if(!ownerRoom()||!config||!C.same(initial,observed.control)||!['recording','saving','review'].includes(initial.phase))
+      throw Error('請確認本次設定已開始量測，並等必要設備保存。');
+    const [reports,files]=await Promise.all(['reports','artifacts'].map(s=>F.get(path(s+'/'+initial.id)).then(x=>x.val())));
+    if(room!==currentRoom||!C.same(initial,view.control))throw Error('量測設定已變更，請重新核對。');
+    const missing=missingSaved(config,reports,files);
+    if(missing.length)throw Error('等候保存與核對：'+missing.map(r=>C.roles[r]).join('、')+'。原始資料請留在來源裝置。');
+    let status=initial;
+    for(const next of ['saving','review','complete'].slice(['recording','saving','review'].indexOf(initial.phase))){
+      if(room!==currentRoom)throw Error('房間已切換，請返回原房間查看進度。');
+      status=await transition(next,status);
+    }
+    message('✓ Firebase 已確認完成本次蒐集。請確認下一次設定後發布。');
+    by('cloudNext').focus();
+  });
   action('cloudBackup',async()=>{
     assertOnline();if(!isManager())throw Error('需要負責人權限。');
     const data=(await F.get(path())).val();
@@ -396,13 +475,28 @@
     room='';view={};unsubs.forEach(fn=>fn());unsubs=[];safeStorage.set(logKey,'');message('已刪除雲端房間。');
   });
   async function send(item){
-    const ref=path('reports/'+item.snapshot.id+'/'+(item.actor??item.uid)+'/'+item.stage,item.snapshot.room);
-    try{await F.set(ref,{rev:item.snapshot.rev,hash:item.snapshot.hash,role:item.role,at:stamps()});}
+    const actor=item.actor??item.uid;
+    const suffix=item.slot?'artifacts/'+item.snapshot.id+'/'+actor+'/'+item.slot+'/'+item.stage:
+      'reports/'+item.snapshot.id+'/'+actor+'/'+item.stage;
+    const ref=path(suffix,item.snapshot.room);
+    const data={rev:item.snapshot.rev,hash:item.snapshot.hash,role:item.role,at:stamps()};
+    if(item.slot)Object.assign(data,{file:item.file},item.proof);
+    try{
+      if(item.slot||['mvic','saved'].includes(item.stage)&&view.plans?.[item.snapshot.id]?.config?.measurement_mode==='mvc'){
+        const result=await F.runTransaction(ref,old=>old===null?data:undefined,{applyLocally:false});
+        if(!result.committed)throw Error('已有保存紀錄，正在核對原紀錄。');
+      }else await F.set(ref,data);
+    }
     catch(e){
       const existing=await F.get(ref).then(s=>s.val()).catch(()=>null);
-      if(existing?.rev!==item.snapshot.rev||existing.hash!==item.snapshot.hash||existing.role!==item.role)throw e;
+      if(existing?.rev!==item.snapshot.rev||existing.hash!==item.snapshot.hash||existing.role!==item.role||(item.slot&&(existing.file!==item.file||existing.first!==item.proof?.first||existing.second!==item.proof?.second)))throw e;
     }
     await queue.delete(item.key);
+    if(!item.slot&&item.stage==='saved'&&item.role==='emg'&&view.plans?.[item.snapshot.id]?.config?.measurement_mode==='mvc')
+      window.HFCollect?.retry?.();
+    if(!item.slot&&['mvic','saved'].includes(item.stage)&&item.role===rolePage&&recordingSnapshot?.id===item.snapshot.id){
+      recordingSnapshot=null;parentActivity();observe();
+    }
     if(item.stage==='ack'&&item.role===rolePage&&room===item.snapshot.room&&me?.uid===item.uid&&C.same(view.control,item.snapshot))ackSnapshot=item.snapshot;
   }
   function scheduleFlush(){clearTimeout(flushTimer);flushTimer=setTimeout(()=>flush(),180);}
@@ -411,19 +505,21 @@
     flushing=true;
     try{
       const rows=(await queue.list()).filter(x=>x.uid===me.uid&&x.snapshot.room===room).sort((a,b)=>{
-        const rank=x=>C.reportOrder.indexOf(x.stage);return rank(a)-rank(b)||a.queued-b.queued;
+        const rank=x=>x.slot?5+Object.keys(HFPlan.fileLabels).indexOf(x.stage)/10:C.reportOrder.indexOf(x.stage)+(C.reportOrder.indexOf(x.stage)>=5?1:0);
+        return rank(a)-rank(b)||a.queued-b.queued;
       });
       let count=0,blocked=0;
       for(const item of rows){
         if(!net()||room!==item.snapshot.room||me?.uid!==item.uid)break;
         if(actorFor(item.role)!==(item.actor??item.uid)||!primary(item.role)||view.plans?.[item.snapshot.id]?.hash!==item.snapshot.hash){blocked++;continue;}
-        try{await send(item);if(item.stage==='ended'&&item.role==='emg')window.HFCollect?.seal(item.snapshot);count++;if(item.stage==='saved'&&item.role===rolePage&&recordingSnapshot?.id===item.snapshot.id){recordingSnapshot=null;parentActivity();}}catch(e){blocked++;if(net())error(e);}
+        try{await send(item);if(item.stage==='ended'&&item.role==='emg')window.HFCollect?.seal(item.snapshot);count++;}catch(e){blocked++;if(net())error(e);}
       }
+      by('cloudRetry').hidden=!blocked;
       by('cloudPending').textContent=(count?'✓ 已確認 '+count+' 項待同步紀錄。 ':'')+(blocked?'⚠ '+blocked+' 項待同步或權限不符。保留於此裝置。':'');
     }catch(e){error(e);}
     finally{flushing=false;render();}
   }
-  async function report(stage,snap=recordingSnapshot??applied){
+  async function report(stage,snap=recordingSnapshot??applied,{strict=false,beforeStart=false}={}){
     const actor=actorFor(rolePage);
     if(!snap||!room||snap.room!==room||usingLocal||!me||!actor||!primary(rolePage,actor))return false;
     if(['received','ack','ready','recording','review','passed','withdrawn'].includes(stage))assertOnline();
@@ -440,12 +536,86 @@
         if(rolePage==='emg'&&stage==='recording')window.HFCollect?.arm(view.plans?.[snap.id]?.config,snap);
         if(rolePage==='emg'&&stage==='ended')window.HFCollect?.seal(snap);
         if(stage!=='received')message('✓ 伺服器已確認「'+C.status[stage]+'」。');}
-      catch(e){message('⚠ 伺服器尚未接受，已保存在此裝置。'+e.message);return false;}
-    }else message('⚠ 資料庫離線，回報已存在本機等待同步。');
-    if(stage==='saved'&&recordingSnapshot?.id===snap.id){recordingSnapshot=null;parentActivity();observe();}
+      catch(e){
+        if(beforeStart&&stage==='recording'){
+          await queue.delete(item.key);
+          if(recordingSnapshot?.id===snap.id){recordingSnapshot=null;parentActivity();}
+          message('⚠ Firebase 尚未允許開始計時。'+e.message);
+        }else{
+          message('⚠ 伺服器尚未接受，已保存在此裝置。'+e.message);by('cloudRetry').hidden=false;
+        }
+        if(strict)throw e;return false;
+      }
+    }else {by('cloudRetry').hidden=false;message('⚠ 資料庫離線，回報已存在本機等待同步。');if(strict)throw Error('Firebase 離線，回報已在此裝置等待同步。');}
     return true;
   }
   window.HFCloud.report=report;
+  action('cloudRetry',async()=>{assertOnline();await flush();});
+  function roomFileRecords(p){
+    if(!observed)return [];
+    const payload=C.planPayload(p,M);
+    const ids=p.measurement_mode==='mvc'?Object.keys(view.plans??{}).filter(id=>sameMVC(payload,view.plans[id].config)):[observed.control.id];
+    const results=[];
+    for(const id of ids)for(const [actor,slots] of Object.entries(view.artifacts?.[id]??{}))
+      for(const [slot,states] of Object.entries(slots))for(const [status,record] of Object.entries(states))
+        results.push({slot,status,file:record.file,mine:actor===actorFor(record.role),role:record.role});
+    return results;
+  }
+  function sameMVC(a,b){
+    if(a?.measurement_mode!=='mvc'||b?.measurement_mode!=='mvc')return false;
+    const group=({mvc_round,mvc_attempt,...p})=>C.canonical(p);
+    return group(a)===group(b);
+  }
+  async function sendFile(snap,slot,file,stage,proof){
+    const actor=actorFor(rolePage);
+    if(!snap||snap.room!==room||!me||usingLocal||!actor||!primary(rolePage,actor))throw Error('此裝置沒有對應房間及角色的主要裝置權限。');
+    if(!/^[A-Za-z0-9_-]{1,94}\.(?:txt|zip|json)$/.test(file)||!Object.hasOwn(HFPlan.fileLabels,stage))throw Error('檔名或保存狀態不符合雲端格式。');
+    const item={snapshot:snap,stage,slot,file,...(proof?{proof}:{}),role:rolePage,uid:me.uid,actor,queued:Date.now(),key:[room,snap.id,actor,slot,stage].join('/')};
+    await queue.save(item);
+    if(!net()){by('cloudRetry').hidden=false;throw Error('Firebase 離線，紀錄已留在此裝置等待重送。');}
+    try{await send(item);}catch(e){by('cloudRetry').hidden=false;throw e;}
+  }
+  window.HFCloud.syncMVC=async(p,sets,bundle)=>{
+    if(!p.measurement_id)return;
+    if(p.cloud_room!==room||usingLocal)throw Error('請開啟原房間後重新同步。');
+    const payload=C.planPayload(p,M), actor=actorFor('emg');
+    if(rolePage!=='emg'||!primary('emg',actor))throw Error('請使用此房間的 EMG 主要裝置同步。');
+    const records=HFPlan.fileRecords(p), stages=Object.keys(HFPlan.fileLabels), proof={};
+    for(const entry of sets.filter(Boolean)){
+      const candidates=Object.entries(view.plans??{}).filter(([id,r])=>sameMVC(payload,r.config)&&
+        r.config.mvc_round===entry.trial&&r.config.mvc_attempt===entry.attempt&&view.reports?.[id]?.[actor]?.recording&&
+        !view.history?.[id]?.redo&&!view.history?.[id]?.cancelled&&
+        (!entry.measure||entry.measure.id===id&&C.same({id,...r},entry.measure)&&entry.measure.room===room));
+      if(candidates.length!==1)throw Error('第 '+entry.trial+' 次缺少唯一的雲端錄製或設定紀錄。請負責人核對房間、版本及當時的 EMG 主要裝置。');
+      const [id,r]=candidates[0];
+      const snap={room,id,rev:r.rev,hash:r.hash};
+      if(!view.reports?.[id]?.[actor]?.ended&&(!await report('ended',snap,{strict:true})||!net()))throw Error('第 '+entry.trial+' 次錄製結束未獲 Firebase 確認。請檢查連線或權限後重送。');
+      const slot='mvc'+entry.trial;
+      await sendFile(snap,slot,entry.canonical,'localSaved');
+      for(const stage of stages.filter(x=>x!=='localSaved'))
+        if(records.some(r=>r.slot===slot&&r.file===entry.canonical&&r.status===stage))await sendFile(snap,slot,entry.canonical,stage);
+      if(!await report('mvic',snap,{strict:true})||!net())throw Error('第 '+entry.trial+' 次有效收縮未獲 Firebase 確認。請檢查連線或權限後重送。');
+      if(entry.trial<3)proof[entry.trial===1?'first':'second']=id;
+      if(entry.trial!==3||!bundle)continue;
+      const names=M.names(p);
+      for(const [kind,file] of [['ref',names.ref],['pack',names.pack]])
+        for(const stage of stages)
+          if(records.some(r=>r.slot===kind&&r.file===file&&r.status===stage))await sendFile(snap,kind,file,stage,kind==='pack'&&stage==='localSaved'?proof:undefined);
+      if(!await report('saved',snap,{strict:true})||!net())throw Error('三次 MVC 整包未獲 Firebase 接受。請核對版本、權限及房間階段後重送。');
+      for(const [evidence,stage] of [['manualBackup','backed'],['receiverVerified','collected']])
+        if(records.some(r=>r.slot==='pack'&&r.file===names.pack&&r.status===evidence)&&(!await report(stage,snap,{strict:true})||!net()))
+          throw Error(HFPlan.fileLabels[evidence]+'的回報尚未獲 Firebase 接受。');
+    }
+  };
+  window.addEventListener('hf-file-evidence',e=>{
+    const {plan,slot,file,status,publish}=e.detail;
+    render();
+    if(publish&&plan.measurement_id&&plan.cloud_room===room&&C.operatingRoles.includes(rolePage)){
+      const snap={room,id:plan.measurement_id,rev:plan.cloud_revision,hash:plan.cloud_hash};
+      sendFile(snap,slot,file,status).catch(error);
+    }
+  });
+  window.addEventListener('storage',e=>{if(e.key==='hf044:file-status')render();});
   window.HFCloud.receiverIdentity=()=>room&&me?{room,user:me,actor:actorFor(rolePage)}:null;
   window.HFCloud.captureStarted=()=>{const snap=applied;if(snap&&!usingLocal&&snap.room===room){recordingSnapshot=snap;parentActivity();report('recording',snap).catch(error);}};
   window.HFCloud.context=()=>recordingSnapshot??(usingLocal?null:applied);
@@ -454,8 +624,17 @@
     const {meta:m,verified}=event.detail??{};
     if(verified&&m?.role===rolePage&&m?.room===room){
       const snapshot={room:m.room,id:m.id,rev:m.rev,hash:m.hash};
-      const before=rolePage==='emg'?report('saved',snapshot):Promise.resolve();
-      before.then(()=>report('collected',snapshot)).catch(error);
+      const p=view.plans?.[m.id]?.config;
+      if(!p||!C.same({id:m.id,...view.plans[m.id]},snapshot))return;
+      const slot=p.measurement_mode==='mvc'?(m.name.endsWith('.zip')?'pack':'mvc'+p.mvc_round):rolePage;
+      HFPlan.noteFile({...p,cloud_room:room},slot,m.name,'receiverVerified',{publish:false});
+      async function syncReceipt(){
+        try{await sendFile(snapshot,slot,m.name,'receiverVerified');}catch(e){error(e);}
+        if(p.measurement_mode==='mvc'&&slot!=='pack')return;
+        if(rolePage==='emg'&&p.measurement_mode!=='mvc')await report('saved',snapshot);
+        await report('collected',snapshot);
+      }
+      syncReceipt().catch(error);
     }
   });
   panel.querySelectorAll('[data-report]').forEach(b=>b.onclick=()=>report(b.dataset.report).catch(error));
@@ -472,17 +651,37 @@
     if(!result.committed)throw Error('主要裝置已變更，請重新核對。');
     await audit('owner_role',actor,roomId);
   }
+  async function openWorkspace(role){
+    if(!workspace||!isOwner()||!ownerRoom())throw Error('目前未以房間負責人身分開啟。');
+    workspace.assertCanSwitch(role);
+    if(role==='leader'){workspace.hide();renderRoleSwitch();return;}
+    if(![...C.operatingRoles,'helper'].includes(role))return;
+    if(C.operatingRoles.includes(role)&&!view.primary?.[role]&&!active()&&net()){
+      try{await claim(role);}catch(e){
+        const existing=(await F.get(path('primary/'+role))).val();
+        if(!existing)throw e;
+      }
+    }
+    const link=new URL(pageLink(role,room));link.searchParams.set('embedded','1');
+    workspace.open(room,role,link.href);renderRoleSwitch();
+  }
+  window.addEventListener('message',event=>{
+    const d=event.data;
+    if(event.origin===location.origin&&d?.type==='hf-owner-workspace'&&d.room===room&&workspace?.owns(event.source))
+      openWorkspace(d.role).catch(e=>{
+        error(e);
+        event.source.postMessage({type:'hf-owner-switch-error',room,message:e.message},location.origin);
+      });
+    if(embedded&&event.source===window.parent&&event.origin===location.origin&&d?.type==='hf-owner-switch-error'&&d.room===room)
+      switchMenu.querySelector('[role=status]').textContent=d.message;
+  });
   function renderRoleSwitch(){
     if(!workspace)return;
     const list=by('cloudRoleSwitch');list.replaceChildren();
-    button(list,'負責人管理',()=>{workspace.hide();renderRoleSwitch();}).setAttribute('aria-pressed',String(!workspace.selected()));
+    button(list,'負責人管理',()=>openWorkspace('leader')).setAttribute('aria-pressed',String(!workspace.selected()));
     for(const role of [...C.operatingRoles,'helper']){
       const label=role==='emg'?'EMG／MVC':C.roles[role];
-      const control=button(list,label,async()=>{
-        if(C.operatingRoles.includes(role)&&isOwner()&&!view.primary?.[role]&&!active()&&net())await claim(role);
-        const link=new URL(pageLink(role,room));link.searchParams.set('embedded','1');
-        workspace.open(room,role,link.href);renderRoleSwitch();
-      });
+      const control=button(list,label,()=>openWorkspace(role));
       control.setAttribute('aria-pressed',String(workspace.selected()===role));
     }
     const selected=workspace.selected(), assigned=selected&&view.primary?.[selected];
@@ -505,7 +704,7 @@
     if(c?.phase==='review')warnings.push('目前試次待品質複核。');
     const info={room,plan:p,roles:manage,rev:c?.rev,phase:c?.phase,mode:view.meta?.mode,required:required.length,connected:net(),
       assigned:required.length,online:count(x=>x.actor&&view.presence?.[x.actor]),ready:count(x=>current(x.actor).ready),
-      fileSaved:count(x=>current(x.actor).saved),collectedNow:count(x=>current(x.actor).collected),warnings,
+      fileSaved:count(x=>current(x.actor).saved||p?.measurement_mode==='mvc'&&p.mvc_round<3&&current(x.actor).mvic),collectedNow:count(x=>current(x.actor).collected),warnings,
       ...C.formalProgress(view.plans,view.reports,view.history)};
     const fingerprint=JSON.stringify(info);
     window.HFCloud.dashboardView=()=>info;
@@ -550,8 +749,10 @@
     by('cloudCredentials').hidden=rolePage!=='leader'||!!me&&!me.isAnonymous;
     by('cloudCreate').hidden=!me||me.isAnonymous||rolePage!=='leader';
     by('cloudLogout').hidden=!me;
+    by('cloudLeave').hidden=embedded||!member||isOwner();
     by('cloudLocal').textContent=usingLocal?'恢復房間同步':'切換本機／JSON 備援';
     by('cloudRoomView').hidden=!room;
+    switchMenu.hidden=rolePage==='leader'||!isOwner()||!view.meta?.open||usingLocal;
     if(!room){by('cloudPending').textContent='';}
     if(!room){if(rolePage==='leader')publishDashboard(false,null,null);return;}
     const c=view.control, p=C.same(c,observed?.control)&&c?observed.config:null;
@@ -569,8 +770,11 @@
     const modeCount=p&&C.modeProgress(p,view.plans,view.history);
     by('cloudStamp').textContent=c?'量測 ID '+c.id+' · 設定雜湊 '+c.hash+' · 階段更新 '+new Date(c.at).toLocaleString('zh-TW'):'';
     by('cloudRows').textContent='此房間保存 '+Object.keys(view.plans??{}).length+' 筆不可變設定。';
+    const mvcSaved=p?.measurement_mode==='mvc'?new Set(Object.entries(view.plans??{}).filter(([id,r])=>
+      sameMVC(p,r.config)&&!view.history?.[id]?.redo&&!view.history?.[id]?.cancelled&&
+      Object.values(view.reports?.[id]??{}).some(s=>s.mvic||s.saved)).map(([,r])=>r.config.mvc_round)).size:0;
     by('cloudModeStatus').textContent=p?.measurement_mode==='pilot'?'本次貼片前測資料已蒐集 '+modeCount+'／'+p.tasks.length+' 項':
-      p?.measurement_mode==='mvc'?'本肌群資料已蒐集 '+modeCount+'／3 次。MVC 參考有效性請在本機檢查。':'';
+      p?.measurement_mode==='mvc'?'本肌群有效收縮已同步 '+mvcSaved+'／3 次 · 負責人已完成蒐集 '+modeCount+'／3 次。':'';
     by('cloudVersions').textContent='本機版本 '+(applied?.rev??'尚未接收')+' · 雲端版本 '+(c?.rev??'尚未發布')+
       ' · '+(c?C.states[c.phase]:'草稿')+(c&&rolePage!=='leader'&&!C.same(c,applied)?' ⚠ 設定尚未更新':'');
     by('cloudOperator').hidden=!roleAccess()||!C.operatingRoles.includes(rolePage);
@@ -578,25 +782,36 @@
     if(window.HFWizard&&C.same(c,applied))window.HFWizard.controls?.();
     for(const b of panel.querySelectorAll('[data-report]')){
       const key=b.dataset.report;b.hidden=rolePage==='data'?!['ack','review'].includes(key):key==='review';
+      if(p?.measurement_mode==='mvc'&&['saved','backed'].includes(key))b.hidden=true;
       if(['side','front'].includes(rolePage)&&['recording','ended'].includes(key)&&p?.measurement_mode!=='practice')b.hidden=true;
       b.disabled=!primary(rolePage)||!!mine[key]||(key==='ack'&&(!applied||!C.same(c,applied)))||(!net()&&['ack','ready','recording','review'].includes(key))||(key==='ready'&&(!mine.ack||!view.presence?.[actorFor(rolePage)]))||(key==='recording'&&!!gate())||
         (key==='ended'&&!mine.recording)||(key==='saved'&&!mine.ended)||(key==='backed'&&!mine.saved);
     }
     const statuses=by('cloudDevices');
-    const lines=[];
-    for(const r of [...C.requirements(p??{measurement_mode:view.meta?.mode??'formal'}),'data']){
-      const uid=view.primary?.[r], online=net()&&uid&&!!view.presence?.[uid]&&Object.keys(view.presence[uid]).length>0, events=view.reports?.[c?.id]?.[uid]??{};
+    const lines=[], required=C.requirements(p??{measurement_mode:view.meta?.mode??'formal'});
+    for(const r of [...C.operatingRoles,'helper']){
+      const helper=r==='helper'?Object.entries(view.members??{}).find(([id,m])=>m.role==='helper'&&view.presence?.[id])?.[0]:undefined;
+      const uid=view.primary?.[r]||helper;
+      const online=net()&&uid&&!!view.presence?.[uid]&&Object.keys(view.presence[uid]).length>0, events=view.reports?.[c?.id]?.[uid]??{};
       const stages=Object.keys(C.status).filter(k=>events[k]).map(k=>C.status[k]+(['ack','received'].includes(k)?' v'+events[k].rev:'')).join('、');
-      lines.push({r,text:C.roles[r]+' · '+(!uid?'尚未指定主要裝置':online?'✓ 已連線':'⚠ 已離線')+
+      lines.push({r,text:C.roles[r]+' · '+(!required.includes(r)&&!uid?'本次不需要':!uid?'尚未分配 · 負責人可兼任':online?'✓ 已連線':required.includes(r)?'⚠ 已離線':'未連線（非本次必要）')+
         (r==='emg'?' · 操作員回報':'')+(uid?.startsWith('@')?' · 負責人兼任':'')+(stages?' · '+stages:uid?' · 尚未接收設定':'')});
     }
     statuses.replaceChildren(...lines.map(x=>{const p=document.createElement('p');p.textContent=x.text;return p;}));
-    const required=C.requirements(p??{measurement_mode:'formal'});
     const pending=stage=>required.filter(r=>{const a=view.primary?.[r];return !a||!view.presence?.[a]||!view.reports?.[c?.id]?.[a]?.[stage];}).map(r=>C.roles[r]).join('、');
     by('cloudAwait').textContent=c&&['published','ready'].includes(c.phase)?!net()?'離線，無法核對裝置狀態。':
       '待確認版本：'+(pending('ack')||'無')+' · 待準備：'+(pending('ready')||'無'):'';
-    if(p&&by('cloudNames').dataset.key!==observed.control.id){
-      HFNaming.render(by('cloudNames'),p);by('cloudNames').dataset.key=c?.id??'';
+    if(p&&['recording','saving','review'].includes(c.phase)){
+      const waiting=missingSaved(p,view.reports?.[c.id],view.artifacts?.[c.id]);
+      by('cloudAwait').textContent=!net()?'目前離線，無法核對雲端保存。':waiting.length?
+        '等候保存與核對：'+waiting.map(r=>C.roles[r]).join('、'):'必要資料已保存，負責人可完成本次蒐集。';
+    }
+    if(p){
+      const scoped={...p,cloud_room:room}, remote=roomFileRecords(p);
+      const key=JSON.stringify([c.id,HFPlan.fileRecords(scoped),remote]);
+      if(by('cloudNames').dataset.key!==key){
+        HFNaming.render(by('cloudNames'),scoped,new Set(),remote);by('cloudNames').dataset.key=key;
+      }
     }
     if(!p){by('cloudNames').replaceChildren();delete by('cloudNames').dataset.key;}
     by('cloudLeader').hidden=!owner||rolePage!=='leader';
@@ -608,7 +823,21 @@
       return;
     }
     renderRoleSwitch();
+    if(!workspaceBooted&&requestedRole&&isOwner()&&net()){
+      workspaceBooted=true;openWorkspace(requestedRole).catch(error);
+    }
     renderStaff();
+    const collaboration=view.meta?.collaboration??'flex';
+    by('cloudCollaboration').value=collaboration;
+    by('cloudCollaboration').disabled=!isOwner()||!net();
+    by('cloudCollaborationHint').textContent={
+      solo:'直接切換工作區，必要的設備仍各自確認。既有組員權限可在下方管理。',
+      flex:'未分配的工作可由負責人兼任，組員按需要加入。',
+      team:'可指派組員並核對設備狀態，僅當次必要設備列入放行。'
+    }[collaboration];
+    if(by('cloudTeam').dataset.mode!==collaboration){
+      by('cloudTeam').dataset.mode=collaboration;by('cloudTeam').open=collaboration!=='solo';
+    }
     if(by('cloudInvitation').dataset.room!==room){
       const node=by('cloudInvitation');node.replaceChildren();node.dataset.room=room;
       const a=document.createElement('a');a.href=inviteLink(room);a.textContent='加入房間的連結';
@@ -650,8 +879,13 @@
     const labels={ready:'核對全部準備',locked:'鎖定設定',recording:'宣布開始',saving:'等候各設備保存',
       review:'送品質複核',complete:'完成本次蒐集',redo:'要求重測',paused:'暫停',published:'恢復等待',cancelled:'取消本次'};
     for(const phase of C.sequence[c?.phase]??[])button(transitions,labels[phase],()=>transition(phase)).disabled=!net();
+    by('cloudLock').hidden=!['published','ready'].includes(c?.phase);
+    by('cloudLock').disabled=!net()||!p;
+    by('cloudFinish').hidden=!['recording','saving','review'].includes(c?.phase);
+    by('cloudFinish').disabled=!net()||!p;
     by('cloudClose').textContent=view.meta?.open?'關閉房間':'重新開啟房間';
     by('cloudPurge').hidden=!isOwner()||view.meta?.open!==false;
+    by('cloudNext').textContent=p?.measurement_mode==='mvc'&&p.mvc_round===3?'發布另一肌群設定':'發布下一預定次';
     by('cloudNext').disabled=publishing||c?.phase!=='complete';
     by('cloudRedoPlan').disabled=!['redo','cancelled'].includes(c?.phase);
   }

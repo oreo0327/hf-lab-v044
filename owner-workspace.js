@@ -19,6 +19,13 @@ window.HFOwnerWorkspace=(()=>{
       pane.label.textContent=roles[role]+(active?' · 量測或保存進行中':'');
     }
   }
+  function assertCanSwitch(role){
+    if(!matchMedia('(pointer: coarse)').matches&&!document.hidden)return;
+    for(const [key,{frame}] of frames){
+      if(['side','front'].includes(key)&&key!==role&&frame.contentWindow.HFWizard?.captureBusy?.())
+        throw Error('手機攝影還在錄製或保存中。請先完成這次量測再切換工作區。');
+    }
+  }
   function hide(){
     selected=null;
     refresh();
@@ -64,6 +71,7 @@ window.HFOwnerWorkspace=(()=>{
     if(event.origin===location.origin&&event.data?.type==='hf-role-activity'&&
       [...frames.values()].some(({frame})=>frame.contentWindow===event.source))refresh();
   });
-  return {open,hide,reset,hasActive,selected:()=>selected};
+  const owns=source=>[...frames.values()].some(({frame})=>frame.contentWindow===source);
+  return {open,hide,reset,hasActive,owns,assertCanSwitch,selected:()=>selected};
 })();
 

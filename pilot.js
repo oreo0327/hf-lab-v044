@@ -64,11 +64,15 @@
         reviewer:data.reviewer,accepted:data.outcome==='pass',result:data,sync_validation:syncResult,extracted,evidence:files.map(({name,sha256})=>({name,sha256}))};
       const name=M.names(plan).report, path=M.path(plan,'驗收');
       const output=[{name:path+'/'+name,data:JSON.stringify(report,null,2)},...files.map((f,i)=>({name:path+'/原始證據/'+(i+1)+'/'+f.name,data:f.data}))];
-      await LabStorage.save({id:key+'/pilot_result/'+report.recorded_utc,name,files:output,meta:{version:'0.4.2',measurement_mode:'pilot',config:plan}});
+      const blob=await LabStorage.zip(output), zipName=M.key(plan)+'_驗收.zip';
+      await LabStorage.save({zip:blob,id:key+'/pilot_result/'+report.recorded_utc,name,files:output,meta:{version:'0.4.2',measurement_mode:'pilot',config:plan}});
       HFPlan.record(plan,data.outcome==='pass'?'已通過':data.outcome==='retake'?'需重測':'需改善','pilot',name);
-      const blob=await LabStorage.zip(output),link=document.createElement('a'),url=URL.createObjectURL(blob);
-      link.href=url;link.download=M.key(plan)+'_驗收.zip';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
-      by('pilotMessage').textContent='✓ 已下載前測結果與原始證據，請交給負責人。';
+      HFPlan.noteFile(plan,'report',name,'localSaved');
+      HFPlan.noteFile(plan,'report_zip',zipName,'localSaved',{publish:false});
+      const link=document.createElement('a'),url=URL.createObjectURL(blob);
+      link.href=url;link.download=zipName;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+      HFPlan.noteFile(plan,'report_zip',zipName,'downloadStarted',{publish:false});
+      by('pilotMessage').textContent='✓ 前測結果與原始證據已存入瀏覽器，並已觸發 ZIP 下載。請確認下載檔後交給負責人。';
       by('pilotProgress').textContent=viewTask()+' '+(data.outcome==='pass'?'已通過':'待改善或重測');
       HFNaming.render(by('pilotNames'),plan,HFPlan.acquired(plan));
     }catch(e){by('pilotMessage').textContent='⚠ '+e.message;}

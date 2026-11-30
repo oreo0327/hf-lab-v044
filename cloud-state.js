@@ -5,6 +5,7 @@
 })(globalThis,function(){
   'use strict';
   const roles={side:'側面攝影',front:'正面攝影',emg:'EMG 操作',data:'資料整理',helper:'現場實驗協助',observer:'觀察人員'};
+  const collaboration={solo:'單人操作',flex:'彈性協作',team:'完整團隊'};
   const operatingRoles=['side','front','emg','data'];
   const ownerActor=(role,device)=>operatingRoles.includes(role)&&roomOK(device)?'@'+role+'_'+device:null;
   const states={draft:'草稿',published:'已發布，等待設備確認',ready:'全部已回報準備',locked:'設定已鎖定',
@@ -14,9 +15,9 @@
     locked:['recording','cancelled'],recording:['saving','redo','cancelled'],saving:['review','redo','cancelled'],
     review:['complete','redo','cancelled'],paused:['published','cancelled']};
   const terminal=['complete','redo','cancelled'];
-  const status={received:'已套用設定',ack:'已確認版本',ready:'準備完成',recording:'量測中',ended:'量測結束',saved:'檔案已保存',
+  const status={received:'已套用設定',ack:'已確認版本',ready:'準備完成',recording:'量測中',ended:'量測結束',mvic:'有效收縮已保存在瀏覽器',saved:'檔案已保存',
     backed:'檔案已另外備份',collected:'裝置回報集中收件與驗證',fault:'發生異常',review:'需要複核',passed:'正式分析合格',withdrawn:'正式分析資格已撤銷'};
-  const reportOrder=['received','ack','ready','recording','ended','saved','collected','backed'];
+  const reportOrder=['received','ack','ready','recording','ended','mvic','saved','collected','backed'];
   const activePhases=['locked','recording','saving','review'];
   const pilotRoles={cal_side:['side'],cal_front:['front'],zones:['side'],electrode:['emg'],baseline:['emg'],contraction:['emg'],sync:['side','front','emg'],condition:['side','front','emg'],export:['side','front','emg']};
   const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -99,6 +100,6 @@
     }
     return completed.size;
   }
-  return {roles,operatingRoles,ownerActor,states,sequence,status,reportOrder,activePhases,terminal,requirements,pilotRoles,random,roomOK,canonical,digest,planPayload,change,same,advancePlan,formalProgress,modeProgress};
+  return {roles,collaboration,operatingRoles,ownerActor,states,sequence,status,reportOrder,activePhases,terminal,requirements,pilotRoles,random,roomOK,canonical,digest,planPayload,change,same,advancePlan,formalProgress,modeProgress};
 });
 

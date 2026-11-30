@@ -83,8 +83,11 @@
   async function transfer(item){
     const stored=await LabStorage.get(item.key);
     if(!stored?.files)throw Error('找不到對應的本機資料包，請檢查保存紀錄');
-    const blob=await LabStorage.zip(LabWorkflow.packageFiles(stored.files,stored.meta.config));
-    const {meta}=item, total=blob.size,chunks=[];
+    const {meta}=item;
+    const blob=meta.mode==='mvc'&&meta.role==='emg'?stored.zip:
+      stored.zip??await LabStorage.zip(LabWorkflow.packageFiles(stored.files,stored.meta.config));
+    if(!(blob instanceof Blob))throw Error('找不到已保存的 MVC ZIP，請在 MVC 頁修復保存紀錄。');
+    const total=blob.size,chunks=[];
     for(let offset=0;offset<total;offset+=CHUNK)chunks.push(await digest(await blob.slice(offset,offset+CHUNK).arrayBuffer()));
     const id=await digest(encoded(JSON.stringify({meta,total,chunks})));
     let {offset,receipt}=await data('uploads',{...asJson,room:meta.room,body:JSON.stringify({id,meta,total})});
@@ -95,14 +98,15 @@
       ({offset,receipt}=await data('uploads/'+id+'/chunk?offset='+offset,{method:'PUT',room:meta.room,body:blob.slice(offset,offset+CHUNK),headers:{'x-hf-sha256':chunks[part]}}));
     }
     if(!receipt)({receipt}=await data('uploads/'+id+'/finish',{...asJson,room:meta.room,body:JSON.stringify({chunks}),timeout:120000}));
-    if(!receipt?.verified||receipt.id!==id||receipt.bytes!==total)throw Error('集中端尚未確認檔案完整性');
+    if(!receipt?.verified||receipt.id!==id||receipt.bytes!==total||
+      (meta.mode==='mvc'&&receipt.sha256!==await digest(await blob.arrayBuffer())))throw Error('集中端尚未確認檔案完整性');
     await queue('readwrite',s=>s.delete(item.key));
     status('集中端已接收並驗證 SHA-256 · '+meta.name+'。研究品質仍待複核。','verified');
     window.dispatchEvent(new CustomEvent('hf-collection-receipt',{detail:receipt}));
   }
   async function flush(){
     clearTimeout(timer);
-    if(busy||role==='data'||role==='emg')return;
+    if(busy||role==='data')return;
     busy=true;
     try{
       const items=(await list()).filter(f=>f.meta.role===role&&f.meta.room===selectedRoom()&&readToken(f.meta.room));
@@ -111,15 +115,16 @@
     }catch(e){status('本機已保存，待補傳。'+e.message,'pending');timer=setTimeout(flush,30000);}
     finally{busy=false;}
   }
-  async function saved(record){
+  async function saved(record,{defer=false}={}){
     if(!record.saved)return;
     const p=record.cfg;
     if(!readToken(p?.cloud_room))return;
+    if(role==='emg'&&(p.measurement_mode!=='mvc'||p.mvc_round!==3))return;
     if(!p?.measurement_id){status('本機已保存。集中傳送需要已鎖定房間的量測識別。','local');return;}
     try{
       await queue('readwrite',s=>s.put({key:record.id,meta:metadata(p,{room:p.cloud_room,id:p.measurement_id,
         rev:p.cloud_revision,hash:p.cloud_hash},record.name)}));
-      status('本機已保存，等待集中傳送。','pending');flush();
+      status('本機已保存，等待集中傳送。','pending');if(!defer)flush();
     }catch(e){status('本機已保存，但無法建立待傳紀錄。'+e.message,'local');}
   }
   let armRequest;
@@ -185,7 +190,7 @@
       catch(e){status(e.message);}
     };
     line.append(title,info,check,get,backup);
-    if(file.meta.role==='emg'){
+    if(file.meta.role==='emg'&&file.meta.name.endsWith('.txt')){
       const preview=document.createElement('button');preview.textContent='預覽原始 TXT 開頭';
       preview.onclick=async()=>{
         try{
@@ -284,7 +289,7 @@
       try{await data('cancel-arm',{...asJson,body:'{}'});await connect();}catch(e){status(e.message);}
     };
   }
-  window.HFCollect={saved,arm,seal};
+  window.HFCollect={saved,arm,seal,retry:flush};
   q('[data-room]').value=params.get('room')??'';
   window.addEventListener('hf-receiver-identity',()=>{if(!busy&&role!=='data'&&readToken())flush();});
   addEventListener('online',flush);

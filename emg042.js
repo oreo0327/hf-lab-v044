@@ -3,9 +3,17 @@
   const M=HFModes, letEMG=new URLSearchParams(location.search).get('role')==='emg';
   document.querySelectorAll('main>section[data-role=emg],main>section[data-role=data]').forEach(s=>{s.hidden=s.dataset.role!==(letEMG?'emg':'data');});
   if(!letEMG)return;
-  let plan=null, sets=[], attempts=[1,1,1], history=[], output=null, ticking=null, busy=false;
+  let plan=null, sets=[], attempts=[1,1,1], history=[], output=null, bundle=null, ticking=null, busy=false;
   const flag=(id,s)=>E(id).textContent=s;
-  const put=(name,files,meta)=>LabStorage.save({id:M.unique(plan)+'/'+name,name,files,meta:{version:'0.4.2',measurement_mode:plan.measurement_mode,config:plan,...meta}});
+  const idFor=(p,name)=>(p.cloud_room?'rooms/'+p.cloud_room+'/':'')+M.unique(p)+'/'+name;
+  const put=(name,files,meta,zip)=>LabStorage.save({id:idFor(plan,name),name,files,zip,meta:{version:'0.4.2',measurement_mode:plan.measurement_mode,config:plan,...meta}});
+  async function recover(p,name){
+    const record=await LabStorage.get(idFor(p,name));
+    if(record||!p.cloud_room)return record;
+    const legacy=await LabStorage.get(M.unique(p)+'/'+name);
+    if(legacy?.meta?.config?.cloud_room===p.cloud_room)return legacy;
+  }
+  const note=(slot,file,status)=>HFPlan.noteFile(plan,slot,file,status,{publish:false});
   async function persistMVC(){
     await put('MVC_state',history.map(x=>({name:x.canonical,data:x.file})),{sets,attempts,history,output});
   }
@@ -18,10 +26,14 @@
     if(plan.measurement_mode!=='mvc')return;
     const current=stageNumber();
     flag('mvcStepText',(plan.muscle==='AD'?'前三角肌':'上斜方肌')+' · 本次貼片 '+plan.session+' · '+
-      (current===4?'✓ 三次有效錄製已完成':'第 '+current+'／3 次 · 嘗試 A'+M.pad(attempts[current-1])+' · '+nameFor(current)));
+      (current===4?'✓ 3/3 次有效收縮已保存':(current-1)+'/3 次有效收縮已保存 · 第 '+current+'／3 次 · 嘗試 A'+M.pad(attempts[current-1])+' · '+nameFor(current)));
     E('mvcTimerStart').disabled=current===4||!!ticking;
     E('mvcTimerStop').disabled=!ticking;
-    E('computeMVC').disabled=!output;
+    E('computeMVC').disabled=!bundle;
+    E('repairMVC').disabled=!sets.some(Boolean);
+    const has=state=>HFPlan.fileRecords(plan).some(r=>r.slot==='pack'&&r.file===M.names(plan).pack&&r.status===state);
+    E('confirmMVCDownload').disabled=!bundle||!has('downloadStarted')&&!has('archiveImported');
+    E('confirmMVCBackup').disabled=!bundle||!has('downloadConfirmed');
     for(let i=1;i<=3;i++){
       const parent=E('mvcFile'+i).closest('.trialcard');
       parent.hidden=i!==current;
@@ -35,11 +47,22 @@
     if(p.measurement_mode==='formal'&&p.version==='0.4.3'&&!await HFEvidence.ready(p))throw Error('尚未完成正式設定的品質證據核對。');
     if(!fromCloud&&window.HFCloud?.enabled())throw Error('此工作頁已由房間提供設定。');
     if(p.measurement_mode==='practice')throw Error('練習資料請到練習工作台。');
-    const same=plan&&M.unique(plan)===M.unique(p);
+    const mvc=p.measurement_mode==='mvc', saved=mvc?await recover(p,'MVC_state'):null;
+    const archived=mvc?await recover(p,'MVC_整包'):null;
+    if(saved?.meta?.config){
+      const C=HFCloudState;
+      const group=cfg=>{
+        const {mvc_round,mvc_attempt,...common}=C.planPayload(cfg,M);
+        return C.canonical(common);
+      };
+      if(group(saved.meta.config)!==group(p))
+        throw Error('此貼片已有同肌群與嘗試編號的 MVC 資料。請核對原設定，或由負責人另外建立嘗試，以保留原始資料。');
+    }
+    const same=plan&&idFor(plan,'')===idFor(p,'');
     plan=p;
     E('who').value=p.subject;E('session').value=p.session;E('side').value=p.side;E('channels').value=p.channels.join(',');
     E('emgPlanState').textContent='✓ '+HFPlan.label(p);
-    const files=M.names(p), mvc=p.measurement_mode==='mvc';
+    const files=M.names(p);
     E('taskSection').hidden=mvc||!files.emg;
     E('electrodeSection').hidden=mvc||p.measurement_mode==='pilot'&&!['electrode','baseline','contraction','sync','export'].includes(p.task);
     E('signalsSection').hidden=E('electrodeSection').hidden;
@@ -58,9 +81,14 @@
     if(mvc){
       E('mvcChannel').value=String(p.channels.indexOf(p.muscle)+1);
       E('mvcChannel').disabled=true;
-      const saved=await LabStorage.get(M.unique(p)+'/MVC_state').catch(()=>null);
       sets=saved?.meta?.sets??[null,null,null];attempts=saved?.meta?.attempts??[1,1,1];
       history=saved?.meta?.history??[];output=saved?.meta?.output??null;
+      bundle=archived??null;
+      if(!(bundle?.zip instanceof Blob))bundle=null;
+      indexSavedFiles();
+      if(sets.some(Boolean))flag('mvcResult',sets.every(Boolean)&&!bundle?
+        '已恢復 3/3 次有效收縮。請補建 MVC 整包並重新同步。':
+        '已恢復 '+sets.filter(Boolean).length+'/3 次有效收縮。若雲端紀錄不完整，請使用重新同步。');
     }
     list();
   }
@@ -85,11 +113,17 @@
       const root=M.path(plan,'EMG'), n=M.names(plan).binding;
       const data=[{name:root+'/'+filename,data:f},{name:root+'/'+n,data:JSON.stringify(record,null,2)}];
       if(f.name!==filename)data.push({name:root+'/原始檔名/'+f.name,data:f});
-      const earlier=await LabStorage.get(M.unique(plan)+'/EMG_'+sha256).catch(()=>null);
-      if(!earlier)await put('EMG_'+sha256,data,{binding:record});
-      save(M.key(plan)+'_EMG.zip',await LabStorage.zip(data),'application/zip');
-      if(plan.measurement_id)window.HFCloud?.report('saved').catch(()=>{});HFPlan.record(plan,'已取得','emg',filename);HFPlan.record(plan,'已取得','binding',n);list();
-      flag('bindingState','✓ 已下載配對包，內含標準檔名、原始檔與雜湊。交給資料整理員。');
+      const zip=await LabStorage.zip(data), zipName=M.key(plan)+'_EMG.zip';
+      await put('EMG_'+sha256,data,{binding:record},zip);
+      for(const [slot,file] of [['emg',filename],['binding',n],['emg_zip',zipName]]){
+        HFPlan.noteFile(plan,slot,file,'localSaved');
+        HFPlan.record(plan,'已取得',slot,file);
+      }
+      save(zipName,zip,'application/zip');
+      HFPlan.noteFile(plan,'emg_zip',zipName,'downloadStarted');list();
+      flag('bindingState','✓ 配對包已存入瀏覽器，並已發起下載。請確認下載檔後交給資料整理員。');
+      if(plan.measurement_id&&!await window.HFCloud?.report('saved'))
+        flag('bindingState','⚠ 配對包已存入瀏覽器。Firebase 尚未確認保存回報，請查看即時控制中心並重送。');
     }catch(e){flag('bindingState','⚠ '+e.message);}
     finally{busy=false;}
   };
@@ -97,16 +131,16 @@
     if(ticking)clearInterval(ticking);ticking=null;
     flag('mvcTimer',text);window.dispatchEvent(new CustomEvent('hf-mvc-phase',{detail:null}));list();
   }
-  E('mvcTimerStart').onclick=()=>{
+  E('mvcTimerStart').onclick=async()=>{
     if(plan?.measurement_mode!=='mvc'||ticking)return;
     const index=stageNumber();if(index===4)return;
-    if(plan.measurement_id){const g=window.HFCloud?.gate();if(g){flag('mvcTimer','⚠ '+g);return;}if(plan.mvc_round!==index||plan.mvc_attempt!==attempts[index-1]){flag('mvcTimer','⚠ 等待負責人發布第 '+index+' 次與目前嘗試編號。');return;}window.HFCloud?.report('recording').catch(e=>flag('mvcTimer','⚠ '+e.message));}
+    if(plan.measurement_id){const g=window.HFCloud?.gate();if(g){flag('mvcTimer','⚠ '+g);return;}if(plan.mvc_round!==index||plan.mvc_attempt!==attempts[index-1]){flag('mvcTimer','⚠ 等待負責人發布第 '+index+' 次與目前嘗試編號。');return;}try{if(!await window.HFCloud?.report('recording',undefined,{strict:true,beforeStart:true}))throw Error('Firebase 尚未接受錄製回報。');}catch(e){flag('mvcTimer','⚠ '+e.message);return;}}
     const stages=[['準備姿勢',3],['逐漸施力',4],['維持最大收縮',3],['逐漸放鬆',3],['休息',60]];
     let phase=0,end=performance.now()+3000;
     const update=()=>{
       if(document.hidden){stopTimer('⚠ 離開畫面，計時已停止。休息並確認姿勢後重試。');return;}
       const now=performance.now();
-      while(now>=end){phase++;if(phase===stages.length){stopTimer('✓ 本次計時完成。匯入 TXT，拖曳最大維持區間後確認。');if(plan.measurement_id)window.HFCloud?.report('ended').catch(()=>{});return;}
+      while(now>=end){phase++;if(phase===stages.length){stopTimer('✓ 本次計時完成。匯入 TXT，拖曳最大維持區間後確認。');return;}
         end+=stages[phase][1]*1000;}
       flag('mvcTimer','第 '+index+' 次 · '+stages[phase][0]+' '+Math.ceil((end-now)/1000)+' 秒');
       window.dispatchEvent(new CustomEvent('hf-mvc-phase',{detail:{label:stages[phase][0],remaining:Math.ceil((end-now)/1000),duration:stages[phase][1],trial:index}}));
@@ -132,6 +166,7 @@
       if(plan?.measurement_mode!=='mvc')throw Error('請載入獨立 MVC 設定。');
       const i=stageNumber(), x=mvcFiles.get(i), operator=E('mvcOperator').value.trim(), reason=E('mvcReason').value.trim();
       if(i>3)throw Error('三次有效收縮已完成。需補測時由負責人另開嘗試。');
+      if(plan.measurement_id&&(plan.mvc_round!==i||plan.mvc_attempt!==attempts[i-1]))throw Error('請等待負責人發布對應的收縮次數及嘗試編號，再保存本次資料。');
       if(!x||!operator||!E('mvcSameSession').checked)throw Error('請匯入當次檔案，填確認人，並核對同次貼片。');
       if(history.some(r=>r.sha256===x.sha256))throw Error('同一原始檔不能重複算作新的一次收縮。');
       const start=A.num(E('mvcStart'+i).value),end=A.num(E('mvcEnd'+i).value),channel=+E('mvcChannel').value;
@@ -144,6 +179,7 @@
         if(q.severe)throw Error('500 ms 區段的原始時間不可靠。另存不合格嘗試並補測。');
       }
       const entry={trial:i,attempt:attempts[i-1],file:x.file,original:x.file.name,canonical:nameFor(i),sha256:x.sha256,
+        measure:plan.measurement_id?{room:plan.cloud_room,id:plan.measurement_id,rev:plan.cloud_revision,hash:plan.cloud_hash}:null,
         signature:x.emg.signature,operator,reason,reviewed_utc:new Date().toISOString(),valid,selected_start:start,selected_end:end,peak,audit:x.emg.audit};
       const previous={history:[...history],sets:[...sets],attempts:[...attempts],output};
       try{
@@ -153,13 +189,13 @@
         if(sets.every(Boolean))output=buildRef(channel);
         await persistMVC();
       }catch(e){({history,sets,attempts,output}=previous);throw e;}
-      if(valid){HFPlan.record(plan,'已取得','mvic'+i,entry.canonical);if(plan.measurement_id)window.HFCloud?.report('saved').catch(()=>{});}
+      if(valid){note('mvc'+i,entry.canonical,'localSaved');HFPlan.record(plan,'已取得','mvic'+i,entry.canonical);}
       else HFPlan.record(plan,'需重測','mvic'+i+'_A'+entry.attempt);
       mvcFiles.delete(i);E('mvcFile'+i).value='';E('mvcWave'+i).replaceChildren();E('mvcAudit'+i).textContent='';
       E('mvcStart'+i).value='';E('mvcEnd'+i).value='';
       E('mvcSameSession').checked=false;E('mvcReason').value='';list();
-      flag('mvcResult',output?'✓ 已建立三次中最高的參考值 '+output.value.toFixed(2)+' µV。請下載整包。':
-        valid?'✓ 已保存此有效收縮。下一次使用畫面的檔名。':'✓ 已保留未通過的原始檔。請用下一個嘗試編號。');
+      if(valid)await finishMVC();
+      else flag('mvcResult','✓ 已保留未通過的原始檔。請用下一個嘗試編號。');
     }catch(e){flag('mvcResult','⚠ '+e.message);}
     finally{busy=false;}
   }
@@ -171,17 +207,131 @@
   }
   E('acceptMVIC').onclick=()=>review(true);
   E('rejectMVIC').onclick=()=>review(false);
+  function indexSavedFiles(){
+    for(const entry of sets.filter(Boolean))note('mvc'+entry.trial,entry.canonical,'localSaved');
+    if(bundle){
+      const names=M.names(plan);
+      note('ref',names.ref,'localSaved');note('pack',names.pack,'localSaved');
+    }
+  }
+  async function ensureBundle(){
+    if(bundle||!sets.every(Boolean)||!output)return;
+    const names=M.names(plan), root=M.path(plan,'MVC_'+plan.muscle);
+    const files=sets.map(r=>({name:root+'/MVIC'+r.trial+'/'+r.canonical,data:r.file}));
+    files.push({name:root+'/'+names.ref,data:JSON.stringify(output,null,2)});
+    for(const r of history.filter(x=>!x.valid))files.push({name:root+'/未合格/MVIC'+r.trial+'_A'+M.pad(r.attempt)+'/'+r.original,data:r.file});
+    const zip=await LabStorage.zip(files);
+    await put('MVC_整包',files,{reference:output},zip);
+    bundle={id:idFor(plan,'MVC_整包'),zip};
+    indexSavedFiles();
+    HFPlan.record(plan,'已取得','mvc_reference',names.ref);
+    HFPlan.record(plan,'已取得','mvc_pack',names.pack);
+    list();
+  }
+  async function finishMVC(){
+    const progress=sets.filter(Boolean).length+'/3 次有效收縮已保存在此瀏覽器。';
+    flag('mvcResult',progress);
+    try{
+      await ensureBundle();
+      const collection=bundle&&plan.measurement_id?{id:bundle.id,name:M.names(plan).pack,saved:true,cfg:{...plan,view:'emg'}}:null;
+      if(collection)await window.HFCollect?.saved(collection,{defer:true});
+      if(plan.measurement_id){
+        if(!window.HFCloud?.syncMVC)throw Error('Firebase 尚未啟用，請開啟原房間。');
+        await window.HFCloud.syncMVC(plan,sets,bundle);
+      }
+      const status=bundle?' 參考值與完整 ZIP 已保存在此瀏覽器。請下載、確認檔案及備份，負責人可繼續完成本次蒐集。':'';
+      flag('mvcResult','✓ '+progress+status+(plan.measurement_id?' Firebase 已確認保存紀錄。':''));
+      if(collection)window.HFCollect?.retry?.();
+    }catch(e){flag('mvcResult','⚠ '+progress+' '+e.message+' 可用「修復保存紀錄／重新同步」，已保存的收縮無須重測。');}
+    finally{list();}
+  }
+  async function importMVCArchive(file){
+    if(plan?.measurement_mode!=='mvc')throw Error('請先開啟原本肌群的 MVC 設定。');
+    if(plan.measurement_id&&plan.mvc_round!==3)throw Error('請由負責人開啟原肌群的第三次量測，以核對整包及原有雲端紀錄。');
+    const names=M.names(plan), root=M.path(plan,'MVC_'+plan.muscle);
+    const files=await LabStorage.unzip(file), byPath=new Map(files.map(r=>[r.name,r.data]));
+    if(byPath.size!==files.length)throw Error('ZIP 內有重複路徑，請選原始 MVC 整包。');
+    const doc=byPath.get(root+'/'+names.ref);
+    if(!doc)throw Error('ZIP 中找不到對應本次設定的 MVC 參考值。');
+    const ref=JSON.parse(await doc.text());
+    const C=HFCloudState;
+    if(C.canonical(C.planPayload(ref,M))!==C.canonical(C.planPayload(plan,M))||
+      ['cloud_room','measurement_id','cloud_revision','cloud_hash'].some(k=>(ref[k]??null)!==(plan[k]??null))||
+      ref.method!=='maximum_of_3_selected_hold_500ms_processed_means'||ref.valid!==true||
+      ref.confirmed!==true||!ref.operator||ref.trials?.length!==3||ref.channel!==plan.channels.indexOf(plan.muscle)+1)
+      throw Error('ZIP 的肌群、貼片、通道、雲端設定版本或有效收縮確認不符。');
+    const recovered=[], hashes=new Set();
+    for(let i=1;i<=3;i++){
+      const trial=ref.trials.find(t=>t.trial===i);
+      const record=ref.review_history?.find(r=>r.trial===i&&r.valid===true&&r.canonical===trial?.source&&r.sha256===trial?.sha256);
+      const source=byPath.get(root+'/MVIC'+i+'/'+trial?.source);
+      if(!record||!Number.isInteger(record.attempt)||record.attempt<1||record.attempt>99||!record.operator)
+        throw Error('ZIP 缺少第 '+i+' 次的有效收縮複核紀錄。');
+      const canonical=plan.version==='0.4.3'?A.mvcName(plan.subject,plan.muscle,i,record.attempt):names.mvc[i-1];
+      if(trial.source!==canonical||!source||hashes.has(trial.sha256)||await hash(source)!==trial.sha256||
+        sets[i-1]&&sets[i-1].sha256!==trial.sha256)throw Error('第 '+i+' 次原檔缺件、重複或 SHA-256 不符。');
+      const emg=A.parseEMG(await source.text()), peak=A.maximum500(emg,trial.selected_start,trial.selected_end,ref.channel);
+      if(!processingMatches(emg)||emg.signature!==ref.signature||peak.start!==trial.start||peak.end!==trial.end||
+        peak.value!==trial.value||A.emgTiming(emg,peak.start,peak.end,plan.limits).severe)
+        throw Error('第 '+i+' 次的處理設定、500 ms 參考值或時戳不符。');
+      hashes.add(trial.sha256);
+      recovered.push({...record,trial:i,canonical,signature:emg.signature,peak,file:new File([source],record.original??canonical)});
+    }
+    if(ref.value!==Math.max(...recovered.map(r=>r.peak.value)))throw Error('參考值與三次原始資料不符。');
+    const zip=file.slice(0,file.size,'application/zip'), id=idFor(plan,'MVC_整包');
+    const restoredHistory=ref.review_history.flatMap(r=>{
+      if(r.valid===true)return recovered.filter(x=>x.trial===r.trial&&x.attempt===r.attempt);
+      const original=byPath.get(root+'/未合格/MVIC'+r.trial+'_A'+M.pad(r.attempt)+'/'+r.original);
+      if(!original)return [];
+      return [{...r,file:new File([original],r.original)}];
+    });
+    await put('MVC_state',recovered.map(r=>({name:r.canonical,data:r.file})),
+      {sets:recovered,attempts:recovered.map(r=>r.attempt),history:restoredHistory,output:ref});
+    sets=recovered;attempts=recovered.map(r=>r.attempt);history=restoredHistory;output=ref;
+    if(!bundle){await put('MVC_整包',files,{reference:ref},zip);bundle={id,zip};}
+    indexSavedFiles();
+    for(const [slot,name] of [['ref',names.ref],['pack',names.pack],...recovered.map(r=>['mvc'+r.trial,r.canonical])])
+      note(slot,name,'archiveImported');
+    await finishMVC();
+  }
+  E('restoreMVCZip').onchange=async()=>{
+    const input=E('restoreMVCZip'), file=input.files[0];
+    if(!file||busy||ticking){input.value='';return;}
+    busy=true;
+    try{await importMVCArchive(file);}
+    catch(e){flag('mvcResult','⚠ 無法恢復 ZIP。'+e.message);}
+    finally{input.value='';busy=false;list();}
+  };
+  E('repairMVC').onclick=async()=>{
+    if(busy||!sets.some(Boolean))return;
+    busy=true;
+    try{indexSavedFiles();await finishMVC();}finally{busy=false;}
+  };
+  async function markDownload(stage){
+    const names=M.names(plan);
+    for(const [slot,file] of [['ref',names.ref],['pack',names.pack],...sets.map(r=>['mvc'+r.trial,r.canonical])])
+      if(stage!=='downloadConfirmed'||HFPlan.fileRecords(plan).some(r=>r.slot===slot&&r.file===file&&['downloadStarted','archiveImported'].includes(r.status)))
+        note(slot,file,stage);
+    list();
+    if(plan.measurement_id){
+      try{await window.HFCloud.syncMVC(plan,sets,bundle);}
+      catch(e){flag('mvcResult','⚠ 操作已記在此瀏覽器，Firebase 尚未確認。'+e.message+' 請重新同步。');}
+    }
+  }
+  E('confirmMVCDownload').onclick=()=>{
+    flag('mvcResult','✓ 已由操作者確認下載檔存在且可開啟。');
+    return markDownload('downloadConfirmed');
+  };
+  E('confirmMVCBackup').onclick=()=>{
+    flag('mvcResult','✓ 已由操作者確認另行備份。');
+    return markDownload('manualBackup');
+  };
   E('computeMVC').onclick=async()=>{
     try{
-      if(!output)throw Error('還需要三次有效收縮。');
-      const names=M.names(plan), root=M.path(plan,'MVC_'+plan.muscle);
-      const files=sets.map(r=>({name:root+'/MVIC'+r.trial+'/'+r.canonical,data:r.file}));
-      files.push({name:root+'/'+names.ref,data:JSON.stringify(output,null,2)});
-      for(const r of history.filter(x=>!x.valid))files.push({name:root+'/未合格/MVIC'+r.trial+'_A'+M.pad(r.attempt)+'/'+r.original,data:r.file});
-      await put('MVC_整包',files,{reference:output});
-      save(names.pack,await LabStorage.zip(files),'application/zip');
-      HFPlan.record(plan,'已取得','mvc_reference',names.ref);list();
-      flag('mvcResult','✓ 已下載原始 MVC 與參考值。交給負責人與資料整理員。');
+      if(!bundle)throw Error('還需要三次有效收縮並保存整包。');
+      save(M.names(plan).pack,bundle.zip,'application/zip');
+      flag('mvcResult','已觸發 ZIP 下載。開啟檔案，確認內含三次原始檔及參考值後再回報。');
+      await markDownload('downloadStarted');
     }catch(e){flag('mvcResult','⚠ '+e.message);}
   };
   HFPlan.importer(E('emgPlan'),E('emgPlanState'),apply);

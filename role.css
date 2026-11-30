@@ -25,4 +25,7 @@ fieldset[data-step]{min-width:0;margin:10px 0;padding:14px;border:1px solid #a6c
 
 #cloudCenter{overflow-wrap:anywhere}#cloudPlan,#cloudVersions,#cloudProgress{font-weight:650}#cloudInvitation img{max-width:100%;height:auto}#cloudCenter>details>summary{font-size:1.12rem;font-weight:700}#cloudCenter .buttons button{min-height:44px}
 
+.owner-workspace-menu{position:sticky;top:0;z-index:3;background:var(--surface,#f5faff);border:1px solid #9bbbe5;border-radius:10px;padding:.5rem .8rem;margin-bottom:.75rem}
+.owner-workspace-menu .buttons{flex-wrap:wrap}
+.owner-workspace-menu [aria-current="page"]{font-weight:700;outline:2px solid #2563eb}
 #ownerWorkspaces iframe{width:100%;min-height:76vh;border:1px solid #a6c2c7;border-radius:8px;background:white}#cloudRoleSwitch button[aria-pressed=true]{outline:2px solid #006c71;outline-offset:2px}.embedded-role>header{display:none}.embedded-role #cloudForms{display:none}.embedded-role main{padding-top:3px}

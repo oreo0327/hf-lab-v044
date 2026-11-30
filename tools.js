@@ -12,8 +12,14 @@ async function archiveEvidence(plan,kind,record,raw){
   if(raw)files.push({name:dir+'/原始波形/'+raw.name,data:raw});
   const id=HFModes.unique(plan)+'/'+kind+'/'+record.created_utc;
   try{await LabStorage.save({id,name,files,meta:{version:'0.4.2',measurement_mode:plan.measurement_mode,config:plan}});}
-  catch{save(name,record);throw Error('本機容量不足，已下載品質 JSON。請另存原始波形。');}
+  catch{
+    save(name,record);HFPlan.noteFile(plan,kind,name,'downloadStarted');
+    HFNaming.render(E('emgNames'),plan,HFPlan.acquired(plan));
+    throw Error('瀏覽器保存失敗，已觸發品質 JSON 下載。請保存並核對下載檔及原始波形。');
+  }
+  HFPlan.noteFile(plan,kind,name,'localSaved');
   save(name,record);
+  HFPlan.noteFile(plan,kind,name,'downloadStarted');
   HFPlan.record(plan,'已取得',kind,name);
   HFNaming.render(E('emgNames'),plan,HFPlan.acquired(plan));
   return name;
@@ -23,7 +29,7 @@ E('saveElectrode').onclick=async()=>{
     const plan=HFActiveEMG.plan(), result=electrode();
     if(!result.confirmed)throw Error('請完成五項確認及位置、操作者紀錄');
     await archiveEvidence(plan,'electrode',result);
-    message('electrodeStatus','✓ 已保存並下載電極紀錄。');
+    message('electrodeStatus','✓ 已保存在此瀏覽器，並已觸發電極紀錄下載。');
   }catch(e){message('electrodeStatus',e);}
 };
 function wave(e,ch){let rows=e.rows,n=rows.length,step=Math.max(1,Math.floor(n/1200)),pts=[];for(let i=0;i<n;i+=step)pts.push(rows[i]);let lo=Math.min(...pts.map(x=>x[ch+2])),hi=Math.max(...pts.map(x=>x[ch+2]));return `<svg viewBox="0 0 1000 180" role="img" aria-label="CH${ch} Processed 波形"><polyline fill="none" stroke="#007a7b" stroke-width="1.5" points="${pts.map(r=>`${20+960*(r[0]-rows[0][0])/Math.max(1,rows.at(-1)[0]-rows[0][0])},${145-110*(r[ch+2]-lo)/Math.max(.001,hi-lo)}`).join(' ')}"/><text x="20" y="18">CH${ch} Processed ${lo.toFixed(1)}–${hi.toFixed(1)} µV</text><text x="20" y="174">${rows[0][0]} ms → ${rows.at(-1)[0]} ms</text></svg>`;}
