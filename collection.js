@@ -24,7 +24,7 @@
   let busy=false,timer,detected=false,opening;
   mount.innerHTML='<details><summary>集中檔案接收</summary><label>Firebase 房間代碼<input data-room autocomplete="off"></label><label>本角色接收端授權碼<input data-code type="password" autocomplete="off"></label>'+
     '<div class="buttons"><button type="button" data-connect>授權與讀取待傳狀態</button><button type="button" data-forget class="secondary">清除本機授權碼</button></div>'+
-    (role==='data'?'<label>搜尋受測者、條件、模式或檔名<input data-filter type="search"></label><button data-cancel class="secondary">解除待核對的 FlexVolt 監控</button><p data-count></p><label>批次配對確認人<input data-reviewer maxlength="48"></label><label><input type="checkbox" data-reviewed> 已人工核對批次內每一筆作業肌電屬於此試次及貼片</label><button type="button" data-bundle>下載篩選結果 ZIP</button>':'')+
+    (role==='data'?'<label>既有 MVC 研究 ZIP<input data-mvc-offline type="file" accept=".zip"></label><button data-mvc-send type="button" class="secondary">保存並傳送既有 MVC 封存</button><label>搜尋受測者、條件、模式或檔名<input data-filter type="search"></label><button data-cancel class="secondary">解除待核對的 FlexVolt 監控</button><p data-count></p><label>批次配對確認人<input data-reviewer maxlength="48"></label><label><input type="checkbox" data-reviewed> 已人工核對批次內每一筆作業肌電屬於此試次及貼片</label><button type="button" data-bundle>下載篩選結果 ZIP</button>':'')+
     '<div class="transfer-receipt"><img data-transfer-scene src="assets/gohow/carrying.png" alt="" hidden><p role="status">等待檢查此網站是否由實驗室接收端提供。</p></div></details>';
   async function api(route,{method='GET',body,headers={},timeout=20000,room=selectedRoom()}={}){
     let authentication={};
@@ -99,19 +99,23 @@
     }
     if(!receipt)({receipt}=await data('uploads/'+id+'/finish',{...asJson,room:meta.room,body:JSON.stringify({chunks}),timeout:120000}));
     if(!receipt?.verified||receipt.id!==id||receipt.bytes!==total||
-      (meta.mode==='mvc'&&receipt.sha256!==await digest(await blob.arrayBuffer())))throw Error('集中端尚未確認檔案完整性');
+      (meta.mode==='mvc'&&receipt.sha256!==await digest(await blob.arrayBuffer()))||(meta.mode==='mvc_offline'&&receipt.sha256!==meta.hash))throw Error('集中端尚未確認檔案完整性');
     await queue('readwrite',s=>s.delete(item.key));
     status('集中端已接收並驗證 SHA-256 · '+meta.name+'。研究品質仍待複核。','verified');
     window.dispatchEvent(new CustomEvent('hf-collection-receipt',{detail:receipt}));
   }
   async function flush(){
     clearTimeout(timer);
-    if(busy||role==='data')return;
+    if(busy)return;
     busy=true;
     try{
       const items=(await list()).filter(f=>f.meta.role===role&&f.meta.room===selectedRoom()&&readToken(f.meta.room));
       if(items.length&&!await health())throw Error('接收端暫時無法連線');
       for(const item of items)await transfer(item);
+      if(role==='data'&&items.length){
+        const update=await data('list');files=update.files;
+        window.dispatchEvent(new CustomEvent('hf-research-receipts',{detail:{room:selectedRoom(),files}}));render();
+      }
     }catch(e){status('本機已保存，待補傳。'+e.message,'pending');timer=setTimeout(flush,30000);}
     finally{busy=false;}
   }
@@ -119,7 +123,7 @@
     if(!record.saved)return;
     const p=record.cfg;
     if(!readToken(p?.cloud_room))return;
-    if(role==='emg'&&(p.measurement_mode!=='mvc'||p.mvc_round!==3))return;
+    if(role==='emg'&&(p.measurement_mode!=='mvc'||p.mvc_round!==3&&p.mvc_grouping!=='series'))return;
     if(!p?.measurement_id){status('本機已保存。集中傳送需要已鎖定房間的量測識別。','local');return;}
     try{
       await queue('readwrite',s=>s.put({key:record.id,meta:metadata(p,{room:p.cloud_room,id:p.measurement_id,
@@ -231,8 +235,10 @@
       const found=await data('list',{room});
       if(room!==selectedRoom())return;
       files=found.files;
+      window.dispatchEvent(new CustomEvent('hf-research-receipts',{detail:{room,files}}));
       render();
       const watch=found.watch?.state;
+      if((await list()).some(x=>x.meta.role==='data'&&x.meta.room===room))flush();
       status('集中端有 '+files.length+' 筆驗證檔案。FlexVolt '+({review:'待人工核對',waiting:'等待本次錄製輸出',verified:'已完成驗證'}[watch]||'未啟用監控')+'。');
     }else{
       const device=await data('whoami');
@@ -254,6 +260,23 @@
   };
   q('[data-forget]').onclick=()=>{localStorage.removeItem(key+':'+selectedRoom());clearTimeout(timer);status('已清除授權碼。本機原檔和待補傳紀錄仍保留。');};
   if(role==='data'){
+    q('[data-mvc-send]').onclick=async()=>{
+      try{
+        const room=selectedRoom(),file=q('[data-mvc-offline]').files[0];
+        if(!file||!readToken(room)||!detected)throw Error('請選已匯出的批次 MVC ZIP，並先核對接收站授權。');
+        if(file.size>256*1024**2)throw Error('超過 256 MiB，請分包。');
+        const entries=await LabStorage.openZip(file,{maxEntries:512,maxEntryBytes:32*1024**2,maxBytes:256*1024**2});
+        const index=entries.find(r=>r.name==='Audit/mvc-index.json');
+        const doc=index&&JSON.parse(await (await index.read()).text());
+        if(doc?.kind!=='offline_mvc_archive'||!(/^[a-z0-9_-]{1,48}$/i.test(doc.study_id)))throw Error('請選離線 MVC 工作區匯出的完整研究 ZIP。');
+        const hash=await LabStorage.sha256(file), name='HF-Lab_MVC_OFFLINE.zip', key='mvc045/collection/'+room+'/'+hash;
+        const meta={room,id:hash.slice(0,32),hash,role:'data',mode:'mvc_offline',subject:'STUDY',
+          session:doc.study_id,name,condition:null,trial:null,attempt:1,rev:1};
+        await LabStorage.save({id:key,name,files:[{name,data:file}],zip:file,meta});
+        await queue('readwrite',s=>s.put({key,meta}));
+        status('離線 MVC 原檔已存於此瀏覽器，等待集中驗證。','pending');flush();
+      }catch(e){status('尚未傳送：'+e.message);}
+    };
     q('[data-filter]').oninput=render;
     q('[data-room]').oninput=()=>{files=[];render();status('房間已變更，請重新核對授權。');};
     q('[data-bundle]').onclick=async()=>{

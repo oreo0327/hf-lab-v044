@@ -1,0 +1,155 @@
+/* Offline MVC. Sources, review history and reference versions stay independent of room events. */
+(function(root,factory){
+  if(typeof module!=='undefined')module.exports=factory(require('./analysis.js'),require('./storage.js'));
+  else root.HFMVCBatch=factory(root.HFAnalysis,root.LabStorage);
+})(globalThis,function(A,S){
+  'use strict';
+  const METHOD='maximum_of_3_selected_hold_500ms_processed_means', ID='mvc045/';
+  const versions=Object.freeze({application_version:'0.4.5',schema_version:'hf-lab-research-1',sop_version:'hf-lab-sop-01',
+    signal_method_version:'flexvolt-processed-hold500-1',analysis_version:'hf-lab-cycle-2',statistical_version:'hf-lab-r-1'});
+  const limit={maxEntries:512,maxEntryBytes:32*1024**2,maxBytes:256*1024**2,verifyStored:true};
+  const subjects=Array.from({length:6},(_,i)=>'P'+(i+1));
+  const muscles=['AD','UT'];
+  const text=data=>JSON.stringify(A.clean(data));
+  const nameOf=path=>String(path).split(/[\\/]/).at(-1);
+  const iso=()=>new Date().toISOString();
+  const match=(path)=>nameOf(path).match(/^(P[1-6])_MVC_(AD|UT)_0([1-3])_A(0[1-9]|[1-9]\d)\.(txt|csv)$/i);
+  const required=(condition,message)=>{if(!condition)throw Error(message);};
+  const digest=blob=>S.sha256(blob);
+  const groupId=(scope,subject,muscle)=>[scope.study_id,subject,scope.session,muscle].join('/');
+  const slot=(scope,record)=>[groupId(scope,record.subject,record.muscle),record.round].join('/');
+  function parseName(path){
+    const m=match(path);
+    return m?{subject:m[1].toUpperCase(),muscle:m[2].toUpperCase(),round:+m[3],attempt:+m[4]}:null;
+  }
+  function settings(signature){
+    const p=JSON.parse(signature), filters=p.filters??[];
+    return {frequency:p.frequency,rms:+filters.find(f=>f.type==='RMS')?.params?.windowSize?.value,
+      offset:+(filters.find(f=>f.type==='Offset')?.params?.offset?.value??0),downsample:p.downSampleCount??1};
+  }
+  function profile(p){
+    required(typeof p?.study_id==='string'&&/^[a-z\d_-]{1,48}$/i.test(p.study_id)&&subjects.includes(p.subject)&&A.sessionOK(p.session)&&
+      p.side===A.arm(p.subject)&&['AD,UT','UT,AD'].includes(p.channels?.join(','))&&
+      /^\d{4}-\d{2}-\d{2}$/.test(p.date)&&Number.isFinite(Date.parse(p.date))&&p.settings_id?.trim()&&p.operator?.trim(),
+      '確認研究代號、貼片 session、日期、操作側、通道、品質版本及確認人');
+    const limits=A.limits({...A.defaults,emgMaxGap:20,...p.limits});
+    return {...p,limits};
+  }
+  async function source(path,blob,location={}){
+    const id=parseName(path);
+    required(id,'檔名須符合 P1_MVC_AD_01_A01.txt');
+    required(blob.size<=limit.maxEntryBytes,'單份訊號檔超過 32 MiB，請核對是否匯入正確的 FlexVolt 原檔');
+    const sha256=await digest(blob);
+    let signal=null,diagnostic=null;
+    try{
+      const e=A.parseEMG(await blob.text()), {anomalies,...audit}=e.audit;
+      signal={signature:e.signature,settings:settings(e.signature),audit,anomaly_counts:Object.fromEntries(
+        ['gap','duplicate','reverse'].map(type=>[type,anomalies.filter(a=>a.type===type).length]))};
+    }catch(error){diagnostic=error.message;}
+    return {...id,id:ID+'source/'+sha256,source_id:'sha256:'+sha256,sha256,bytes:blob.size,signal,diagnostic,
+      name:nameOf(path),locations:[{path,kind:location.kind??'file',last_modified_ms:location.lastModified??null}]};
+  }
+  function sourcesBySlot(rows,subject,muscle,round){
+    return rows.filter(r=>r.subject===subject&&r.muscle===muscle&&r.round===round);
+  }
+  function mergeSource(existing,fresh,file){
+    if(!existing)return {...fresh,files:[{name:fresh.name,data:file}]};
+    const aliases=existing.aliases??[parseName(existing.name)];
+    const duplicate=aliases.some(x=>text(x)===text(parseName(fresh.name)));
+    return {...existing,aliases:duplicate?aliases:[...aliases,parseName(fresh.name)],
+      locations:[...existing.locations,...fresh.locations.filter(x=>!existing.locations.some(y=>text(y)===text(x)))]};
+  }
+  function timingNotice(first,second){
+    const a=first?.signal?.audit,b=second?.signal?.audit;
+    if(a?.clock!=='epoch_ms'||b?.clock!=='epoch_ms')return {estimated_interval_ms:null,flag:'rest_unverifiable'};
+    const gap=b.start-(a.end+1);
+    return {estimated_interval_ms:gap,flag:gap<60000?'possible_rest_under_60s':'recording_interval_only'};
+  }
+  function evaluate(e,p,muscle,start,end){
+    const ch=p.channels.indexOf(muscle)+1,s=settings(e.signature);
+    required(ch>0&&s.frequency===1000&&s.rms===30&&s.offset===5&&s.downsample===1,'需核對同一研究的 1000 Hz／RMS 30 ms／Offset 5 µV');
+    const peak=A.maximum500(e,start,end,ch), timing=A.emgTiming(e,start,end,p.limits), window=A.emgTiming(e,peak.start,peak.end,p.limits);
+    const selected=e.rows.slice(A.lower(e.rows,start),A.lower(e.rows,end)), n=selected.length;
+    let min=Infinity,max=-Infinity,sum=0;
+    for(const row of selected){const x=row[ch];sum+=x;min=Math.min(min,x);max=Math.max(max,x);}
+    const mean=sum/n, sd=Math.sqrt(A.mean(selected.map(r=>(r[ch]-mean)**2)));
+    let longest=0,run=0, prior;
+    for(const row of selected){
+      const x=row[ch];
+      run=(x===min||x===max)?(x===prior?run+1:1):0;
+      longest=Math.max(run,longest);prior=x;
+    }
+    return {peak,timing,window,raw_sd:sd,raw_min:min,raw_max:max,rail_run_samples:longest,
+      flags:[...new Set([...timing.flags,...window.flags,...(sd<.01?['flat_signal']:[]),...(longest>=25?['possible_clipping']:[])])],
+      severe:timing.severe||window.severe||sd<.01};
+  }
+  async function reviewed(record,e,p,{start,end,reason,operator,source_conflict=false,alias_verified=false}){
+    const context=profile(p);
+    required(record.subject===p.subject&&!record.diagnostic&&operator?.trim(),'原始檔無效或缺少複核人');
+    required(!record.aliases||record.aliases.length===1||alias_verified===true,'同一原件被命名為不同收縮，請先以原始來源證據解除身份衝突');
+    if(e.meta.session!==undefined||e.meta.session_id!==undefined)
+      required((e.meta.session??e.meta.session_id)===p.session,'檔頭貼片 session 和已確認的研究設定不一致');
+    const result=evaluate(e,context,record.muscle,start,end);
+    required(!result.severe,'維持區間含嚴重訊號或時間問題。請修正區間或保留待複核');
+    required(reason?.trim(),'需記錄維持區間及 SOP／來源的人工判讀依據');
+    return {...result,operator,reason,reviewed_utc:iso(),source_conflict,alias_verified,source_id:record.source_id,original:record.name,
+      subject:record.subject,muscle:record.muscle,trial:record.round,attempt:record.attempt,sha256:record.sha256,
+      signature:e.signature,placement:JSON.stringify([p.session,p.side,p.channels,p.settings_id,p.limits]),group:groupId(p,p.subject,record.muscle),slot:slot(p,record)};
+  }
+  async function reference(scope,muscle,records,reason,operator){
+    const p=profile(scope), group=groupId(p,p.subject,muscle);
+    required(operator?.trim()&&reason?.trim(),'建立版本需記錄操作者及理由');
+    required(records.length===3&&records.every((r,i)=>r?.trial===i+1&&r.group===group&&r.placement===JSON.stringify([p.session,p.side,p.channels,p.settings_id,p.limits])&&!r.severe)&&
+      new Set(records.map(r=>r.sha256)).size===3&&new Set(records.map(r=>r.signature)).size===1,
+      '需三次不同且同貼片、同處理設定的有效收縮');
+    const trials=records.map(r=>({...r.peak,trial:r.trial,source:r.original,original:r.original,
+      sha256:r.sha256,source_id:r.source_id,operator:r.operator,reviewed_utc:r.reviewed_utc,
+      mvc_round_id:group+'/'+r.trial,contraction_attempt_id:group+'/'+r.trial+'/A'+r.attempt}));
+    const ref={...versions,version:'0.4.3',kind:'mvc_reference',measurement_mode:'mvc',...p,mvc_group_id:group,
+      quality_version:p.settings_id,muscle,channel:p.channels.indexOf(muscle)+1,signature:records[0].signature,trials,
+      value:Math.max(...trials.map(r=>r.value)),method:METHOD,valid:true,confirmed:true,operator,reason,created_utc:iso(),
+      provenance:'previously_collected_offline',review_history:records};
+    ref.reference_id='mvc-ref:'+await digest(new Blob([text(ref)]));
+    return ref;
+  }
+  function activeReference(refs,events,group){
+    const decisions=events.filter(e=>e.group===group), revoked=new Set(decisions.filter(e=>e.action==='revoke').map(e=>e.ref));
+    const selected=decisions.findLast(e=>e.action==='select');
+    return selected&&!revoked.has(selected.ref)?refs.find(r=>r.reference_id===selected.ref):undefined;
+  }
+  async function* inputs(files,signal){
+    for(const file of files){
+      signal?.throwIfAborted();
+      const path=file.webkitRelativePath||file.name;
+      if(/\.zip$/i.test(file.name)){
+        for(const item of await S.openZip(file,{...limit,signal})){
+          signal?.throwIfAborted();
+          if(/\.(txt|csv)$/i.test(item.name))yield {path:path+'/'+item.name,data:await item.read(),kind:'zip'};
+        }
+      }else if(/\.(txt|csv)$/i.test(file.name))yield {path,data:file,lastModified:file.lastModified,kind:'file'};
+    }
+  }
+  function exportLayout(refs,sources){
+    const files=[];
+    for(const r of refs){
+      const root=['03_MVC',r.subject,r.session,r.muscle].join('/');
+      files.push({name:root+'/'+r.subject+'_MVC_'+r.muscle+'_REF.json',data:JSON.stringify(r,null,2)});
+      for(const t of r.trials){
+        const s=sources.find(s=>s.sha256===t.sha256);
+        required(s?.files?.[0]?.data,'缺少已核對的原件 '+t.source);
+        files.push({name:root+'/MVIC'+t.trial+'/'+t.source,data:s.files[0].data});
+      }
+    }
+    return files;
+  }
+  async function localReferences(p){
+    const reg=(await S.get(ID+'project'))?.data;
+    if(!reg)return [];
+    const refs=muscles.map(m=>activeReference(reg.refs,reg.events,groupId({study_id:p.study_id??'hf-lab',session:p.session},p.subject,m)))
+      .filter(r=>r&&r.side===p.side&&r.channels.join()===p.channels.join());
+    const ids=[...new Set(refs.flatMap(r=>r.trials.map(t=>ID+'source/'+t.sha256)))];
+    return exportLayout(refs,(await Promise.all(ids.map(id=>S.get(id)))).filter(Boolean));
+  }
+  return {localReferences,ID,versions,limit,subjects,muscles,parseName,digest,settings,profile,source,sourcesBySlot,mergeSource,
+    timingNotice,evaluate,reviewed,reference,activeReference,groupId,slot,inputs,exportLayout};
+});

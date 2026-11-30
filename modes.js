@@ -22,7 +22,7 @@
   function labelMode(mode){return modes[mode]||'舊資料，類別待確認';}
   function requireValue(ok,message){if(!ok)throw Error(message);}
   function validate(p){
-    requireValue(p?.kind==='hf_experiment_plan'&&['0.4.2','0.4.3'].includes(p.version)&&Object.hasOwn(modes,p.measurement_mode),
+    requireValue(p?.kind==='hf_experiment_plan'&&A.accepts('plan',p.version)&&Object.hasOwn(modes,p.measurement_mode),
       '請使用 v0.4.2 設定檔，並選擇量測目的。');
     requireValue(/^P[1-6]$/.test(p.subject),'請從 P1～P6 選一位受測者。');
     requireValue(/^\d{4}-\d\d-\d\d$/.test(p.date)&&!isNaN(Date.parse(p.date))&&new Date(p.date).toISOString().slice(0,10)===p.date,'請選擇有效量測日期。');

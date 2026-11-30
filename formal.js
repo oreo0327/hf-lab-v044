@@ -84,7 +84,7 @@
     return {...quality, from, to, mean, sd, pass};
   }
   function checkView(view, expected, config) {
-    required(['0.4.1','0.4.2','0.4.3'].includes(view?.meta?.version) && view.meta.config, '缺少新版'+expected+'量測資料');
+    required(A.accepts('capture',view?.meta?.version) && view.meta.config, '缺少新版'+expected+'量測資料');
     const c = view.meta.config, key = context(config);
     if(view.meta.version!=='0.4.1')required(view.meta.measurement_mode==='formal'&&c.measurement_mode==='formal'&&view.meta.date===config.date&&c.date===config.date,'量測模式或日期不一致');
     required(c.view === expected && context(c) === key && c.session === config.session && c.hand === config.side,
@@ -160,6 +160,13 @@
       original:before,reviewed:after,original_flags:[...new Set(before.flatMap(r=>r.flags.split('|').filter(Boolean)))],
       remaining_flags:[...new Set(after.flatMap(r=>r.flags.split('|').filter(Boolean)))]};
   }
+  function conditionBaseline(e,from,to,p=defaults){
+    required(Number.isSafeInteger(from)&&Number.isSafeInteger(to)&&to-from>=10000&&from>=e.audit.start&&to<=e.audit.end+1,
+      '需核對至少 10 秒、位於原始靜坐基線檔內的有效區間');
+    const timing=emgTiming(e,from,to,p);
+    required(!timing.severe,'條件基線存在嚴重時間異常或缺樣');
+    return {...A.interval(e,from,to),timing};
+  }
   function batchTrial(t) {
     const c = t.context, key = context(c), e = t.emg;
     required(!c.measurement_mode||c.measurement_mode==='formal','只有正式模式可分析正式試次');
@@ -178,7 +185,7 @@
     const binding = t.emgBinding;
     required(e && fi.key === key && fi.role === 'EMG' && binding &&
       binding.kind === 'emg_binding' && binding.confirmed === true && !!binding.operator?.trim() && context(binding) === key && samePlacement(binding,c) &&
-      ['0.4.1','0.4.2','0.4.3'].includes(binding.version) && (binding.version==='0.4.1'||binding.measurement_mode==='formal'&&binding.date===c.date) && binding.settings_id === cfg.settings_id && binding.limits &&
+      A.accepts('binding',binding.version) && (binding.version==='0.4.1'||binding.measurement_mode==='formal'&&binding.date===c.date) && binding.settings_id === cfg.settings_id && binding.limits &&
       limitKey(limits(binding.limits)) === limitKey(p) && captureKey(binding.capture) === captureKey(cfg.capture_settings) &&
       binding.view === 'emg' && binding.filename === t.emgName && binding.signature === e.signature &&
       /^[a-f0-9]{64}$/.test(binding.sha256) && binding.sha256 === t.emgHash,
@@ -228,6 +235,7 @@
       if (!t.electrode?.confirmed) flags.push('electrode_unconfirmed');
       if (!t.signalQuality?.length) flags.push('signal_quality_missing');
       else if (t.signalQuality.some(q=>q.pass===false||q.pass===undefined&&q.channels?.some(ch=>ch.flags?.length))) flags.push('signal_quality_review');
+      if(cfg.sop_version==='hf-lab-sop-01'&&!t.conditionBaseline?.confirmed)flags.push('condition_baseline_missing');
       if (t.side.meta.review_required || t.front.meta.review_required) flags.push('source_review');
       if (!t.side.meta.angle_validation?.pass || !t.front.meta.angle_validation?.pass) flags.push('angle_validation_missing_or_failed');
       const signal = iv.coverage_pct >= p.emgPct && !timing.severe ? iv.processed : [null,null];
@@ -244,10 +252,17 @@
         front_mean_deg:A.mean(fr),front_peak_deg:fr.length?Math.max(...fr):null,
         emg_coverage_pct:iv.coverage_pct, required_emg_coverage_pct:p.emgPct,required_emg_gap_ms:p.emgMaxGap??20,emg_samples:iv.n, emg_max_gap_ms:timing.max_gap_ms,
         emg_interval_anomalies:timing.anomalies, emg_anchor_anomalies:timing.anchor_anomalies, severe_quality:timing.severe||!sm.pass||!fm.pass||sq.flags.length>0||fq.flags.length>0,
-        source_emg:t.emgName,
+        source_emg:t.emgName,source_verified:t.sourceVerified===true,condition_baseline_source_id:t.conditionBaseline?.source_id??null,
         side_sync_residual_ms:sm.residual,front_sync_residual_ms:fm.residual,sync_pass:sm.pass&&fm.pass,
         side_sync_drift_ppm:sm.drift_ppm,front_sync_drift_ppm:fm.drift_ppm,
         review_required:flags.length>0,flags:[...new Set(flags)].join('|'),analysis_unit:'cycle'};
+      out.study_id=cfg.study_id??'hf-lab';
+      out.subject_id=c.subject;out.session_id=c.session;
+      out.planned_trial_id=[out.study_id,c.subject,c.condition,+cfg.trial].join('/');
+      out.measurement_id??=['legacy',c.date,c.session,key].join('/');
+      out.attempt_id=[out.planned_trial_id,out.measurement_id,+cfg.attempt].join('/');
+      out.cycle_id=[out.attempt_id,+s.cycle].join('/');
+      out.analysis_version='hf-lab-cycle-2';
       for (const [prefix,q] of [['side',sq],['front',fq]]) {
         for (const [k,v] of Object.entries(q)) if (k!=='flags') out[prefix+'_'+k]=v;
       }
@@ -259,6 +274,9 @@
         out[ch+'_pctMVC']=pct[i].value;
         out[muscle+'_mean_uV']=signal[i];
         out[muscle+'_pctMVC']=pct[i].value;
+        out[muscle+'_reference_id']=pct[i].reference_id??null;
+        out[muscle+'_reference_value']=pct[i].reference_value??null;
+        out[muscle+'_reference_method']=pct[i].method??null;
       });
       results.push(out);
     }
@@ -278,9 +296,9 @@
     }
     return [...groups.values()].map(rs=>{
       const first=rs[0];
-      const out=Object.fromEntries(['key','trial_id','measurement_id','cloud_room','cloud_revision','cloud_hash','measurement_mode','date','subject','condition','height','tilt','trial','attempt','session','side','ch1_muscle','ch2_muscle','settings_id'].map(k=>[k,first[k]]));
-      const mapMatches = rs.every(r=>['subject','session','side','ch1_muscle','ch2_muscle','settings_id'].every(k=>r[k]===first[k]));
-      const complete = rs.length===2 && new Set(rs.map(r=>r.cycle)).size===2;
+      const out=Object.fromEntries(['study_id','planned_trial_id','attempt_id','analysis_version','AD_reference_id','UT_reference_id','AD_reference_value','UT_reference_value','AD_reference_method','UT_reference_method','key','trial_id','measurement_id','cloud_room','cloud_revision','cloud_hash','measurement_mode','date','subject','condition','height','tilt','trial','attempt','session','side','ch1_muscle','ch2_muscle','settings_id'].map(k=>[k,first[k]]));
+      const mapMatches = rs.every(r=>['study_id','key','planned_trial_id','attempt_id','measurement_mode','measurement_id','cloud_room','cloud_revision','cloud_hash','date','subject','condition','height','tilt','trial','attempt','session','side','ch1_muscle','ch2_muscle','settings_id','AD_reference_id','UT_reference_id','AD_reference_value','UT_reference_value','AD_reference_method','UT_reference_method'].every(k=>r[k]===first[k]));
+      const complete = rs.length===2 && rs.some(r=>r.cycle===1) && rs.some(r=>r.cycle===2);
       const ok = complete && mapMatches && rs.every(r=>r.review_required===false);
       const flags = rs.flatMap(r=>(r.flags||'').split('|')).filter(Boolean);
       if (!complete) flags.push('incomplete_cycles');
@@ -299,6 +317,6 @@
       return out;
     });
   }
-  return {emgTiming,reviewAudit,defaults,captureDefaults,limits,limitKey,arm,sessionOK,context,frameQuality,stable,checkView,samePlacement,syncModel,batchTrial,trialMeans,measurementFields};
+  return {emgTiming,conditionBaseline,reviewAudit,defaults,captureDefaults,limits,limitKey,arm,sessionOK,context,frameQuality,stable,checkView,samePlacement,syncModel,batchTrial,trialMeans,measurementFields};
 });
 

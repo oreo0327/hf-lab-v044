@@ -3,7 +3,7 @@ const A=HFAnalysis,E=id=>document.getElementById(id);let inspected=null;
 const message=(id,e)=>E(id).textContent=e instanceof Error?'錯誤：'+e.message:typeof e==='string'?e:JSON.stringify(e,null,2);
 const save=(name,data,type='application/json')=>{let url=URL.createObjectURL(data instanceof Blob?data:new Blob([typeof data==='string'?data:JSON.stringify(data,null,2)],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);};
 const getContext=()=>{const plan=window.HFActiveEMG?.plan();if(!plan)throw Error('先載入本次量測設定。');let c={version:plan.version,measurement_mode:plan.measurement_mode,date:plan.date,task:plan.task,pilot_stage:plan.pilot_stage,subject:E('who').value,session:E('session').value.trim(),side:E('side').value,channels:E('channels').value.split(',')};if(!HFAnalysis.sessionOK(c.session))throw Error('請填 session（英數字、底線或減號）');return c;};
-async function hash(f){if(!crypto.subtle)throw Error('SHA-256 需要 localhost 或 HTTPS');return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await f.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('');}
+async function hash(f){return LabStorage.sha256(f);}
 function electrode(){let c=getContext(),checks=Object.fromEntries([...E('electrodes').querySelectorAll('input')].map(x=>[x.dataset.check,x.checked])),notes=E('electrodeNotes').value.trim();return {kind:'electrode_check',...c,checks,notes,confirmed:Object.values(checks).every(Boolean)&&!!notes,created_utc:new Date().toISOString()};}
 async function archiveEvidence(plan,kind,record,raw){
   const name=HFModes.names(plan)[kind]??HFModes.key(plan)+'_'+kind+'.json';

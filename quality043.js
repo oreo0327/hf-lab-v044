@@ -33,9 +33,9 @@
   }
   const severity={
     emg_time_location_unreliable:'severe',emg_interval_gap_high:'severe',emg_coverage_low:'severe',
-    mvc_context_mismatch:'severe',sync_validation_high:'severe',missing_mvc:'review',source_review:'review',
+    mvc_context_mismatch:'severe',sync_validation_high:'severe',missing_mvc:'missing_evidence',source_review:'explainable',
     emg_interval_duplicate:'correctable',signal_quality_missing:'review',signal_quality_review:'review',
-    electrode_unconfirmed:'review',angle_validation_missing_or_failed:'review',above_100_review:'review',operator_retake:'retake'
+    electrode_unconfirmed:'missing_evidence',angle_validation_missing_or_failed:'missing_evidence',above_100_review:'explainable',condition_baseline_missing:'missing_evidence',operator_retake:'retake'
   };
   function reviewDecision(current,audit){
     const flags=(current.flags||'').split('|').filter(Boolean);
@@ -44,6 +44,11 @@
     const resolved=[];
     if(audit?.decision==='confirmed'&&!severe){
       for(const f of flags){
+        if(severity[f]==='explainable'&&audit.operator?.trim()&&audit.reason?.trim()&&Number.isFinite(Date.parse(audit.reviewed_utc??audit.at))){
+          const exists=f==='above_100_review'?['AD','UT'].some(m=>current[m+'_pctMVC']>100&&current[m+'_reference_id']&&current[m+'_reference_value']>0):
+            current.source_verified===true;
+          if(exists)resolved.push(f);
+        }
         // Duplicate timestamps were excluded before recomputing coverage and means.
         if(f==='emg_interval_duplicate'&&current.emg_coverage_pct>=current.required_emg_coverage_pct&&
           current.emg_max_gap_ms<=current.required_emg_gap_ms)resolved.push(f);

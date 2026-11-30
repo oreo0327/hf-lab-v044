@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>離線 MVC 批次｜HF Lab v0.4.5</title>
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="role.css"><link rel="stylesheet" href="studio.css">
+<script defer src="analysis.js"></script><script defer src="formal.js"></script><script defer src="quality043.js"></script>
+<script defer src="storage.js"></script><script defer src="charts.js"></script><script defer src="mvc-batch045.js"></script><script defer src="mvc-workspace045.js"></script>
+<style>
+.mvc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:.75rem}
+.mvc-tile{text-align:left;min-width:0;overflow-wrap:anywhere}
+.mvc-record{overflow-wrap:anywhere;white-space:pre-wrap}
+.mvc-wave canvas{width:100%;touch-action:pan-y}
+</style></head><body><header><a href="index.html">HF Lab · 工作台</a><h1>離線 MVC 批次</h1><nav aria-label="相關工作頁"><a href="tools.html?role=emg">即時 EMG／MVC</a> · <a href="tools.html">正式資料整理</a> · <a href="manual.html">研究操作手冊</a></nav></header>
+<main>
+<section><h2>匯入既有原始檔</h2><p>選取 ZIP、資料夾或多份 FlexVolt TXT／CSV。每一檔獨立保存，可停止並重選同一批檔案繼續。資料不會上傳 Firebase。</p>
+<div class="mvc-grid"><label>ZIP／TXT／CSV<input id="mvcItems" type="file" accept=".zip,.txt,.csv" multiple></label><label>資料夾<input id="mvcFolder" type="file" webkitdirectory multiple></label></div>
+<div class="buttons"><button id="mvcImport">開始匯入</button><button id="mvcCancel" disabled>停止匯入</button><button id="mvcRestore" class="secondary">從已核對的研究 ZIP 復原版本</button><button id="mvcExport">匯出品質與研究資料 ZIP</button></div>
+<p id="mvcStorage"></p><p id="mvcStatus" role="status"></p></section>
+<section><h2>受測者與貼片核對</h2><p id="mvcCounts"></p><div id="mvcMatrix" class="mvc-grid"></div>
+<form id="mvcProfile"><div class="mvc-grid">
+<label>研究代號<input name="study_id" value="hf-lab" required></label><label>受測者<select name="subject"></select></label>
+<label>貼片 session<input name="session" required></label><label>量測日期<input name="date" type="date" required></label>
+<label>操作側<select name="side"><option value="">選擇</option><option value="right">右</option><option value="left">左</option></select></label>
+<label>肌群通道<select name="channels"><option value="">請依貼片紀錄確認</option><option value="AD,UT">CH1 AD／CH2 UT</option><option value="UT,AD">CH1 UT／CH2 AD</option></select></label>
+<label>品質設定版本<input name="settings_id" value="formal-01" required></label><label>核對人<input name="operator" required></label></div>
+<label><input name="confirmed" type="checkbox" required>已查核貼片、操作側及 CH1／CH2；沒有直接採用檔名或預設通道。</label>
+<button>保存受測者核對</button></form></section>
+<section><h2 id="mvcGroupHeading"></h2><div class="mvc-grid"><label>收縮槽位<select id="mvcRound"><option>1</option><option>2</option><option>3</option></select></label><label>原始來源／嘗試<select id="mvcSource"></select></label></div>
+<pre class="mvc-record" id="mvcSummary"></pre><div class="mvc-wave" id="mvcWave"></div>
+<div class="mvc-grid"><label>維持開始（來源 ms）<input id="mvcStart" type="number" step="any"></label><label>維持結束（來源 ms）<input id="mvcEnd" type="number" step="any"></label></div>
+<p id="mvcCandidate" role="status"></p><label>維持區間、來源／SOP 複核依據<textarea id="mvcReason"></textarea></label>
+<label><input id="mvcAliasVerified" type="checkbox">若同一原件被冠上不同收縮檔名，我已從試次紀錄核對其正確身分。</label><div class="buttons"><button id="mvcPreview">檢查所選區間</button><button id="mvcReview">確認有效並保留複核</button></div>
+<details><summary>來源比較與各次紀錄</summary><div id="mvcCompare"></div></details></section>
+<section><h2>參考版本與正式輸出</h2><p>每組三次收縮均確認後，可建立參考版。請明確選擇正式用途的版本。撤銷保留歷史，已輸出的正式結果需重新匯出核對。</p>
+<label>版本操作原因<textarea id="mvcVersionReason"></textarea></label><div class="buttons"><button id="mvcCreateRef">建立參考版本</button><label>版本<select id="mvcVersions"></select></label><button id="mvcSelectRef">指定有效版本</button><button id="mvcRevokeRef">撤銷版本</button></div>
+<pre class="mvc-record" id="mvcVersionInfo"></pre></section>
+</main></body></html>

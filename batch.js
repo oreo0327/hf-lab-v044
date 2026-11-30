@@ -5,19 +5,20 @@ let lastAttempts=[];
 function rememberReview(id,entry){const rows=reviewHistory[id]??=[];const last=rows.at(-1);if(!last||last.reviewed_utc!==entry.reviewed_utc||last.blocked!==entry.blocked)rows.push(entry);localStorage.setItem('hf043:review_history',JSON.stringify(reviewHistory));}
 for(const [button,action] of [['switchAttempt','choose'],['revokeAttempt','revoke']])E(button).onclick=()=>{try{const a=lastAttempts.find(r=>r.trial_id===E('chosenAttempt').value),operator=E('selectionOperator').value.trim(),reason=E('selectionReason').value.trim();if(!a||!operator||!reason)throw Error('請先產生稽核、選嘗試並填操作者與原因。');if(action==='choose'&&!a.formal_eligible)throw Error('不可改選不合格結果。');(decisions[A.plannedKey?.(a)??[a.subject,a.condition,'R'+HFModes.pad(a.trial)].join('_')]??=[]).push({id:a.trial_id,action,operator,reason,at:new Date().toISOString()});localStorage.setItem('hf043:trial_selection',JSON.stringify(decisions));if(action==='revoke'&&a.measurement_id&&window.HFCloud?.enabled())window.HFCloud.report('withdrawn',{room:a.cloud_room,id:a.measurement_id,rev:a.cloud_revision,hash:a.cloud_hash}).catch(()=>{});E('selectionResult').textContent='✓ 已記錄，請重新匯出總表。';}catch(e){E('selectionResult').textContent='⚠ '+e.message;}};
 try{const saved=JSON.parse(localStorage.getItem('hf042:merge_settings'));if(saved?.version===mergeState.version)mergeState.trials=saved.trials??{};}catch{}
-let batchFiles=new Map(),batchGroups=[],scanIssues=[],batchOrigins=[],sourceIdentities=new Map(),usedSourceHashes=new Map();
+let batchFiles=new Map(),batchGroups=[],scanIssues=[],conflicts=[],batchOrigins=[],sourceIdentities=new Map(),usedSourceHashes=new Map();
 const basename=p=>p.split('/').at(-1);
 const issue=(key,error,source='')=>({key,error,source});
-const groupKey=p=>[p.subject,p.session,p.date,A.identity(p)].join('/');
+const groupKey=p=>[p.study_id??'hf-lab',p.cloud_room??'local',p.measurement_id??'legacy',p.subject,p.session,p.date,A.identity(p)].join('/');
+const sourceChoices=JSON.parse(localStorage.getItem('hf045:source_choices')||'{}');
 const fileMode=data=>HFModes.classify(data);
 E('scan').onclick=async()=>{
   E('scan').disabled=true;E('runBatch').disabled=true;
   try{
-    batchFiles=new Map();batchGroups=[];scanIssues=[];batchOrigins=[];sourceIdentities=new Map();usedSourceHashes=new Map();
+    batchFiles=new Map();batchGroups=[];scanIssues=[];conflicts=[];batchOrigins=[];sourceIdentities=new Map();usedSourceHashes=new Map();
     E('batchCards').replaceChildren();
     const inputs=[...E('batchFolder').files,...E('batchFiles').files,...(window.HFDropped??[])];
     if(!inputs.length)throw Error('請先選檔案或資料夾');
-    const index=new Map(), bindings=[], emgs=[], refs=[], electrodes=[], qualities=[];
+    const index=new Map(), bindings=[], emgs=[], refs=[], electrodes=[], qualities=[], baselines=[];
     const group=p=>{
       const id=groupKey(p);
       if(!index.has(id))index.set(id,{id,key:A.identity(p),ctx:p,side:[],front:[]});
@@ -34,7 +35,8 @@ E('scan').onclick=async()=>{
       return usedSourceHashes.get(f);
     };
     async function expand(file,prefix,depth=0){
-      for(const item of await unzip(file)){
+      for(const entry of await LabStorage.openZip(file)){
+        const item={name:entry.name,data:await entry.read()};
         const path=prefix+'/'+item.name;
         if(depth<2&&/\.zip$/i.test(item.name)){
           try{await expand(item.data,path,depth+1);}catch(e){scanIssues.push(issue('',e.message,path));add(path,item.data);}
@@ -70,13 +72,13 @@ E('scan').onclick=async()=>{
           if(name!=='meta.json'&&name!==expected.replace('.zip','_meta.json'))throw Error('單獨匯出的 metadata 檔名與內容衝突');
           const frames=batchFiles.get(prefix+'frames.csv'),summary=batchFiles.get(prefix+'summary.csv');
           if(!frames||!summary)throw Error('缺少影格或摘要檔');
-          const v={path,meta,frames:A.csv(await frames.text()),summary:A.csv(await summary.text()),
+          const v={path,meta,frameSource:frames,summarySource:summary,frames:A.csv(await frames.text()),summary:A.csv(await summary.text()),
             video:batchFiles.get(prefix+'video.mp4')||batchFiles.get(prefix+'video.webm')||batchFiles.get(prefix.replace(/_$/,'')+'.mp4')||batchFiles.get(prefix.replace(/_$/,'')+'.webm')};
           g[c.view].push(v);
           for(const p of batchFiles.keys())if(p.startsWith(prefix))sourceIdentities.set(p,{ctx:c,role:c.view,leaf:p.slice(prefix.length)});
         }else if(/(?:\.txt|\.csv)$/i.test(name)&&!path.includes('/MVIC')&&!path.includes('/未合格/')&&!path.includes('/原始檔名/')){
           if(!/_emg\.(txt|csv)$/i.test(name)){
-            if(/\.txt$/i.test(name)&&!path.includes('/03_MVC/'))scanIssues.push(issue('','未提供正式肌電標準檔名與明確配對；請回 EMG 頁核對後建立副本，舊前測另存',path));
+            if(/\.txt$/i.test(name)&&!path.includes('/03_MVC/')&&!/_BASELINE\.txt$/i.test(name))scanIssues.push(issue('','未提供正式肌電標準檔名與明確配對；請回 EMG 頁核對後建立副本，舊前測另存',path));
             continue;
           }
           try{
@@ -93,24 +95,74 @@ E('scan').onclick=async()=>{
             else scanIssues.push(issue('','MVC 缺少新版獨立量測標記或是模擬資料',path));
           }else if(data.kind==='electrode_check'&&['formal','pilot'].includes(mode))electrodes.push({data,path});
           else if(data.kind==='signal_quality'&&['formal','pilot'].includes(mode))qualities.push({data,path});
+          else if(data.kind==='condition_baseline'&&mode==='formal')baselines.push({data,path});
         }
       }catch(e){scanIssues.push(issue(key,e.message,path));}
     }
     for(const item of emgs)item.sha256=await getHash(item.file);
+    async function choose(g,role,list,fingerprint){
+      if(!list.length)throw Error('缺少來源：'+role);
+      const distinct=new Map();
+      for(const x of list){
+        const sha=await fingerprint(x);
+        const found=distinct.get(sha);
+        if(found)found.alternatives.push(x.path);
+        else distinct.set(sha,{...x,alternatives:[x.path],content_digest:sha});
+      }
+      if(distinct.size===1)return [...distinct.values()][0];
+      const key=g.id+'/'+role, options=[...distinct.values()], previous=sourceChoices[key];
+      const selected=distinct.get(previous?.sha);
+      if(selected)return {...selected,source_selection:previous};
+      conflicts.push({key,trial:g.key,role,options});
+      throw Error('同一身份有不同內容：'+role+'。請比對原檔後指定來源。');
+    }
+    const digestEntry=e=>getHash(batchFiles.get(e.path));
+    const viewDigest=async v=>(await Promise.all([batchFiles.get(v.path),v.frameSource,v.summarySource,v.video].filter(Boolean).map(getHash))).join('+');
     for(const g of index.values()){
       try{
-        const bound=bindings.filter(b=>b.id===g.id);
-        const matching=bound.length===1?emgs.filter(e=>e.id.key===g.key&&e.name===bound[0].data.filename&&e.sha256===bound[0].data.sha256):[];
-        if([g.side.length,g.front.length,matching.length,bound.length].some(n=>n!==1))
-          throw Error('請核對來源。側面／正面／同雜湊肌電／配對紀錄須各一份，目前 '+[g.side.length,g.front.length,matching.length,bound.length].join('／'));
-        const [side]=g.side,[front]=g.front,[emgSource]=matching,[binding]=bound;
+        const binding=await choose(g,'EMG 配對',bindings.filter(b=>b.id===g.id),digestEntry);
+        const matching=emgs.filter(e=>e.id.key===g.key&&e.name===binding.data.filename&&e.sha256===binding.data.sha256);
+        const emgSource=await choose(g,'EMG 原檔',matching,e=>e.sha256);
+        const side=await choose(g,'側面',g.side,viewDigest);
+        const front=await choose(g,'正面',g.front,viewDigest);
         const ctx=binding.data,emg=A.parseEMG(await emgSource.file.text()),emgHash=emgSource.sha256;
         HFModes.validate({...ctx,kind:'hf_experiment_plan'});
         A.checkView(side,'side',ctx);A.checkView(front,'front',ctx);
-        const related=x=>x.data.subject===ctx.subject&&x.data.session===ctx.session;
-        const ed=electrodes.filter(related), qs=qualities.filter(related), ownRefs=refs.filter(related);
-        if(ed.length>1||qs.length>1)throw Error('同貼片有多份品質紀錄，請選擇經確認的一份');
-        for(const entry of ownRefs)await verifyMVCSource(entry,batchFiles,getHash);
+        const related=x=>(!x.data.study_id||x.data.study_id===(ctx.study_id??'hf-lab'))&&x.data.subject===ctx.subject&&x.data.session===ctx.session;
+        const eOptions=electrodes.filter(related), qOptions=qualities.filter(related);
+        const ed=eOptions.length?[await choose(g,'電極紀錄',eOptions,digestEntry)]:[];
+        const qs=qOptions.length?[await choose(g,'訊號品質',qOptions,digestEntry)]:[];
+        for(const item of await HFMVCBatch.localReferences(ctx)){
+          const name='本機核定MVC/'+item.name;
+          if(!batchFiles.has(name)){
+            batchFiles.set(name,item.data instanceof Blob?item.data:new Blob([item.data]));
+            if(/_REF\.json$/.test(name))refs.push({path:name,data:JSON.parse(item.data)});
+          }
+        }
+        const options=refs.filter(related), ownRefs=[];
+        for(const muscle of ['AD','UT']){
+          const candidates=options.filter(r=>r.data.muscle===muscle);
+          if(candidates.length){
+            const ref=await choose(g,'MVC '+muscle,candidates,digestEntry);
+            await verifyMVCSource(ref,batchFiles,getHash);
+            ref.data={...ref.data,reference_id:ref.data.reference_id??'legacy-sha256:'+ref.content_digest};
+            ownRefs.push(ref);
+          }
+        }
+        let baseline=null;
+        const baselineOptions=baselines.filter(x=>related(x)&&x.data.condition===ctx.condition&&x.data.date===ctx.date);
+        if(baselineOptions.length){
+          const record=await choose(g,'條件基線',baselineOptions,digestEntry), p=record.data;
+          const dir=record.path.slice(0,record.path.lastIndexOf('/')+1), raw=batchFiles.get(dir+p.filename);
+          if(!p.confirmed||!p.operator||!p.reason||p.side!==ctx.side||p.channels?.join()!==ctx.channels.join()||
+            !raw||p.sha256!==await getHash(raw))throw Error('條件基線來源或貼片證據不符');
+          const signal=A.parseEMG(await raw.text());
+          if(signal.signature!==emg.signature)throw Error('條件基線與作業肌電的處理設定不同');
+          if(signal.audit.clock==='epoch_ms'&&emg.audit.clock==='epoch_ms'&&signal.audit.end>=emg.audit.start)
+            throw Error('條件基線應在正式量測前完成');
+          A.conditionBaseline(signal,p.start,p.end,ctx.limits);
+          baseline={...record,data:{...p,source_id:'sha256:'+p.sha256},rawPath:dir+p.filename};
+        }
         const reserved=ownRefs.flatMap(x=>x.data.trials.map(r=>r.sha256));
         if(new Set(reserved).size!==reserved.length||reserved.includes(emgHash))throw Error('MVC 重複使用同一原始錄製或與作業檔相同');
         sourceIdentities.set(emgSource.path,{ctx,role:'EMG',leaf:emgSource.name});
@@ -123,10 +175,10 @@ E('scan').onclick=async()=>{
           for(const path of batchFiles.keys())if(path.startsWith(prefix))sourceIdentities.set(path,{ctx:r.data,role:'MVC_'+r.data.muscle,leaf:path.slice(prefix.length)});
         }
         batchGroups.push({id:g.id,key:g.key,side,front,emg,emgHash,emgSource,binding,context:ctx,
-          refs:ownRefs,electrode:ed[0],qualities:qs});
+          refs:ownRefs,electrode:ed[0],qualities:qs,baseline});
       }catch(e){scanIssues.push(issue(g.key,e.message,[...g.side,...g.front,...bindings.filter(b=>b.id===g.id)].map(x=>x.path).join(' | ')));}
     }
-    for(const e of emgs)if(!sourceIdentities.has(e.path))scanIssues.push(issue(e.id.key,'肌電尚無一致的正式配對資料，請確認拍攝資料及原始檔雜湊',e.path));
+    for(const e of emgs)if(!batchGroups.some(g=>g.emgSource.alternatives.includes(e.path)))scanIssues.push(issue(e.id.key,'肌電尚無一致的正式配對資料，請確認拍攝資料及原始檔雜湊',e.path));
     const uses=new Map();
     for(const g of batchGroups)uses.set(g.emgHash,(uses.get(g.emgHash)??[]).concat(g));
     batchGroups=batchGroups.filter(g=>{
@@ -143,6 +195,7 @@ E('scan').onclick=async()=>{
     };
     E('exportScope').onchange();
     renderBatch();
+    renderConflicts();
     message('batchResult','✓ 找到 '+batchGroups.length+' 組可複核資料，'+scanIssues.length+' 項來源需處理。'+
       (scanIssues.length?'\n'+scanIssues.map(i=>[i.key,i.error,i.source].filter(Boolean).join(' · ')).join('\n'):''));
     E('runBatch').disabled=!batchFiles.size;
@@ -150,6 +203,33 @@ E('scan').onclick=async()=>{
   finally{E('scan').disabled=false;}
 };
 
+function renderConflicts(){
+  for(const conflict of conflicts){
+    const section=document.createElement('details'), title=document.createElement('summary');
+    title.textContent=conflict.trial+' · '+conflict.role+' 來源衝突';section.append(title);
+    for(const option of conflict.options){
+      const item=document.createElement('p');
+      item.textContent=option.alternatives.join('、')+' · SHA-256 '+option.content_digest+
+        (option.meta?.start_epoch_ms?' · 影像原始起點 '+option.meta.start_epoch_ms+' ms':'');
+      const original=batchFiles.get(option.path), rawLink=document.createElement('button');
+      item.textContent+=' · '+original.size+' bytes';
+      if(option.id?.role==='EMG')original.text().then(value=>{const e=A.parseEMG(value);item.textContent+=' · 原始 '+e.audit.start+'～'+e.audit.end+' ms · 最大缺樣 '+e.audit.max_missing_ms+' ms';}).catch(e=>{item.textContent+=' · '+e.message;});
+      rawLink.type='button';rawLink.textContent='下載原件比較';
+      rawLink.onclick=()=>save(basename(option.path),original,original.type);
+      section.append(item,rawLink);
+    }
+    const select=document.createElement('select');select.setAttribute('aria-label','選擇已核對的來源');
+    for(const option of conflict.options)select.add(new Option(option.path,option.content_digest));section.append(select);
+    const who=control(section,'核對人'),why=control(section,'選擇理由'),button=document.createElement('button');
+    button.textContent='保存來源選擇並重新掃描';
+    button.onclick=()=>{
+      if(!who.value.trim()||!why.value.trim()){message('batchResult','需要核對人與來源選擇理由');return;}
+      sourceChoices[conflict.key]={sha:select.value,operator:who.value.trim(),reason:why.value.trim(),at:new Date().toISOString()};
+      localStorage.setItem('hf045:source_choices',JSON.stringify(sourceChoices));E('scan').click();
+    };
+    section.append(button);E('batchCards').prepend(section);
+  }
+}
 function control(host,text,type='text',value=''){
   const l=document.createElement('label'), input=document.createElement('input');input.type=type;
   if(type==='checkbox')input.checked=!!value;else input.value=value??'';
@@ -193,6 +273,7 @@ function renderBatch(){
     for(const [value,label] of [['','尚未複核'],['confirmed','已確認，保留原警示'],['keep_review','保留待複核'],['retake','需要重測']])verdict.add(new Option(label,value));
     verdict.value=values.review.decision??'';reviewBox.append(verdict);
     const reviewWho=control(reviewBox,'品質複核人','text',values.review.operator),reviewWhy=control(reviewBox,'品質複核原因','text',values.review.reason);card.append(reviewBox);
+    const sourceVerified=control(card,'已對照影片／原始事件與配對紀錄，核對來源警示','checkbox',values.review.sourceVerified);
     const revise=control(correction,'使用人工修正區間','checkbox',values.correction.enabled);
     const corrWho=control(correction,'修正人','text',values.correction.operator), reason=control(correction,'修正原因','text',values.correction.reason);
     const cSelect=document.createElement('select');cSelect.setAttribute('aria-label','要修正的取放');cSelect.add(new Option('第 1 次取放','1'));cSelect.add(new Option('第 2 次取放','2'));
@@ -251,7 +332,7 @@ function renderBatch(){
         event2:descriptions[2].value,event3:descriptions[3].value});
       Object.assign(values.correction,{enabled:revise.checked,operator:corrWho.value,reason:reason.value});
       const changed=verdict.value!==values.review.decision||reviewWho.value!==values.review.operator||reviewWhy.value!==values.review.reason;
-      values.review={decision:verdict.value,operator:reviewWho.value,reason:reviewWhy.value,at:changed?new Date().toISOString():values.review.at};
+      values.review={decision:verdict.value,operator:reviewWho.value,reason:reviewWhy.value,sourceVerified:sourceVerified.checked,at:changed?new Date().toISOString():values.review.at};
       mergeState.trials[g.id]=values;
       try{localStorage.setItem('hf042:merge_settings',JSON.stringify(mergeState));}catch{}
       const {operator:who,confirmed,event1,event2,event3,points}=values;
@@ -276,17 +357,20 @@ E('runBatch').onclick=async()=>{
   try{
     const mode=E('exportScope').value, pick=E('scopeKey').value;
     const included=batchGroups.filter(g=>mode==='trial'?g.id===pick:mode==='subject'?g.context.subject===pick:mode==='condition'?g.context.subject+'/'+g.context.condition===pick:true);
+    if(new Set(included.map(g=>g.context.study_id??'hf-lab')).size>1)
+      throw Error('本批次包含多個研究代號，請按研究分開匯出，不可混合試次分母。');
     if(['trial','subject','condition'].includes(mode)&&!included.length)throw Error('請選擇可匯出的試次或受測者');
     const keys=new Set(included.map(g=>g.key));
     const errors=scanIssues.filter(e=>!['trial','subject','condition'].includes(mode)||keys.has(e.key));
     const all=[],audit=[],reviews=[],out=[],progress=[],requiredSources=new Set();
     for(const g of included){
       const {key,context}=g;
-      for(const r of [g.side,g.front,g.emgSource,g.binding,...g.refs,g.electrode,...g.qualities].filter(Boolean))requiredSources.add(r.path);
+      for(const r of [g.side,g.front,g.emgSource,g.binding,...g.refs,g.electrode,...g.qualities,g.baseline].filter(Boolean))requiredSources.add(r.path);
+      if(g.baseline?.rawPath)requiredSources.add(g.baseline.rawPath);
       try{
         const d=g.read();
         const p=A.limits(g.side.meta.config.quality_limits);
-        const batch={...g,...d,emgName:g.emgSource.name,emgBinding:g.binding.data,
+        const batch={...g,...d,emgName:g.emgSource.name,emgBinding:g.binding.data,sourceVerified:d.review?.sourceVerified===true,conditionBaseline:g.baseline?.data,
           mvc:g.refs.map(x=>x.data),electrode:g.electrode?.data,signalQuality:g.qualities.map(x=>x.data)};
         let before=[];
         try{before=A.batchTrial({...batch,correction:null});}catch(e){if(!d.correction)throw e;}
@@ -311,7 +395,8 @@ E('runBatch').onclick=async()=>{
         });
         all.push(...rows);
         const side=A.syncModel(d.sideToEmg,p),front=A.syncModel(d.frontToEmg,p);
-        audit.push({key,trial_id:g.id,measurement_mode:'formal',context,correction:d.correction,sideSync:side,frontSync:front,review,
+        audit.push({key,trial_id:g.id,measurement_mode:'formal',context,condition_baseline:g.baseline?.data??null,
+          source_selections:Object.fromEntries(Object.entries(sourceChoices).filter(([k])=>k.startsWith(g.id+'/'))),correction:d.correction,sideSync:side,frontSync:front,review,
           emg_full_file:g.emg.audit,emg_intervals:rows.map(r=>({cycle:r.cycle,from:r.start_emg_ms,to:r.end_emg_ms,
             coverage_pct:r.emg_coverage_pct,max_gap_ms:r.emg_max_gap_ms,anomalies:r.emg_interval_anomalies,anchor_anomalies:r.emg_anchor_anomalies})),
           source_paths:[g.side.path,g.front.path,g.emgSource.path,g.binding.path,...g.refs.map(x=>x.path),g.electrode?.path,...g.qualities.map(x=>x.path)].filter(Boolean),
@@ -359,6 +444,8 @@ E('runBatch').onclick=async()=>{
     csv('all_trials',trials,trials.length?Array.from(new Set(trials.flatMap(Object.keys))):[...fallback,'formal_eligible']);
     csv('all_attempts',lastAttempts,lastAttempts.length?Array.from(new Set(lastAttempts.flatMap(Object.keys))):[...fallback,'formal_eligible','selected']);
     json('selection_history',decisions);
+    json('source_selections',sourceChoices);
+    json('analysis_versions',{application_version:'0.4.5',schema_version:'hf-lab-research-1',sop_version:'hf-lab-sop-01',analysis_version:'hf-lab-cycle-2',statistical_version:'hf-lab-r-1'});
     for(const t of trials){const g=included.find(x=>x.id===t.trial_id);const p=g?.context;
       if(p?.measurement_id&&window.HFCloud?.enabled())window.HFCloud.report('passed',{room:p.cloud_room,id:p.measurement_id,rev:p.cloud_revision,hash:p.cloud_hash}).catch(()=>{});}
     csv('planned_trials',planned);csv('missing_trials',planned.filter(x=>/missing|incomplete/.test(x.status)),Object.keys(planned[0]));
@@ -368,7 +455,8 @@ E('runBatch').onclick=async()=>{
     const combinedBytes=out.reduce((s,f)=>s+(f.data?.size??new TextEncoder().encode(String(f.data)).length),0);
     const chunks=A.splitArchive(out,+E('zipChunk').value*1024**2);E('zipEstimate').textContent='預估 '+(combinedBytes/1024**2).toFixed(1)+' MB，共 '+chunks.length+' 包。';
     let storageFailed=false;
-    try{await LabStorage.save({id:'formal/Analysis/'+new Date().toISOString(),name,files:out,meta:{version:'0.4.2',measurement_mode:'formal'}});HFPlan.importProgress(progress);}
+    try{await LabStorage.save({id:'formal/Analysis/'+new Date().toISOString(),name,files:out,meta:{version:'0.4.2',measurement_mode:'formal',reference_ids:[...new Set(all.flatMap(r=>[r.AD_reference_id,r.UT_reference_id]).filter(Boolean))],
+      study_id:included[0]?.context?.study_id??'hf-lab',evidence_summary:{eligible:trials.map(A.plannedKey),reviewed:[...new Set(all.filter(r=>!!r.reviewed_utc).map(A.plannedKey))]}}});HFPlan.importProgress(progress);}
     catch{storageFailed=true;}
     E('zipParts').replaceChildren();
     for(const [i,files] of chunks.entries()){
@@ -390,20 +478,6 @@ function angleCandidates(points,marks){
 }
 
 async function verifyMVCSource(entry,files,getHash){
-  const ref=entry.data;
-  if(!['0.4.2','0.4.3'].includes(ref.version)||ref.measurement_mode!=='mvc'||ref.valid!==true||ref.confirmed!==true||!ref.operator?.trim()||
-    ref.trials?.length!==3||new Set(ref.trials.map(x=>x.trial)).size!==3)throw Error('MVC 參考缺少新版三次確認紀錄');
   const dir=entry.path.slice(0,entry.path.lastIndexOf('/')+1);
-  const results=[];
-  for(const trial of ref.trials){
-    if(![1,2,3].includes(trial.trial)||basename(trial.source)!==trial.source)throw Error('MVC 原始來源路徑無效');
-    const file=files.get(dir+'MVIC'+trial.trial+'/'+trial.source);
-    if(!file||await getHash(file)!==trial.sha256)throw Error('MVC 參考缺少對應的原始錄製，或雜湊不同');
-    const emg=A.parseEMG(await file.text());
-    if(emg.signature!==ref.signature)throw Error('MVC 原始檔的訊號處理設定不符');
-    const result=A.maximum500(emg,trial.selected_start,trial.selected_end,ref.channel);
-    if(A.emgTiming(emg,result.start,result.end,ref.limits).severe||result.value!==trial.value||result.start!==trial.start||result.end!==trial.end)throw Error('MVC 原始維持區間和參考不一致');
-    results.push(result.value);
-  }
-  if(ref.value!==Math.max(...results))throw Error('MVC 參考值和三次原始錄製不一致');
+  return A.verifyMVCReference(entry.data,t=>files.get(dir+'MVIC'+t.trial+'/'+t.source),getHash);
 }

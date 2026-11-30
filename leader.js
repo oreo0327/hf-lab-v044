@@ -75,12 +75,13 @@ function makePlan(){
     p.condition=by('condition').value;[p.height,p.tilt]=A.conditions[p.condition]??[];
   }
   if(mode==='formal'){
+    p.study_id='hf-lab';p.sop_version='hf-lab-sop-01';
     p.trial=+by('trial').value;if(clearance)p.clearance=clearance;
     p.order=by('order').value.trim().toUpperCase().split(/[\s,，、]+/);
     p.readiness=Object.fromEntries(Object.keys(M.preflight).map(k=>[k,by('ready_'+k).checked]));
   }
   if(mode==='pilot')Object.assign(p,{pilot_stage:2,tasks:tasks(),task:by('pilotTask').value});
-  if(mode==='mvc')Object.assign(p,{muscle:by('muscle').value,repetitions:3,phases:M.phases,phasesConfirmed:by('phasesConfirmed').checked,
+  if(mode==='mvc')Object.assign(p,{mvc_grouping:'series',muscle:by('muscle').value,repetitions:3,phases:M.phases,phasesConfirmed:by('phasesConfirmed').checked,
     processing:{frequency:1000,rms:by('rms').value===''?NaN:+by('rms').value,offset:by('offset').value===''?NaN:+by('offset').value}});
   return p;
 }
@@ -222,8 +223,11 @@ form.oninput=e=>{
 by('newSession').onclick=()=>{session(true);by('sideConfirmed').checked=false;form.oninput({target:{id:'session'}});};
 by('verifyRelease').onclick=async()=>{
   try{
-    const files=[...by('releaseFiles').files];if(!files.length)throw Error('先選擇要核對的原始證據檔案。');
-    const p=makePlan(); const inventory=await HFEvidence.loadFiles(files);clearance=await HFEvidence.verify(p,inventory);
+    const files=[...by('releaseFiles').files], p=makePlan();
+    if(!files.length)throw Error('先選擇要核對的原始證據檔案。');
+    const local=await HFMVCBatch.localReferences(p);
+    if(local.length)files.push(new File([await LabStorage.zip(local)],'LOCAL_MVC_APPROVED.zip'));
+    const inventory=await HFEvidence.loadFiles(files);clearance=await HFEvidence.verify(p,inventory);
     if(clearance.passed)await LabStorage.save({id:'release/'+clearance.scope,name:'正式放行證據',files:files.map(f=>({name:f.name,data:f})),meta:{config:p,clearance}});
     by('releaseStatus').textContent=clearance.passed?'✓ 已核對證據並保存在本機。':'⚠ 待補：'+clearance.missing.join('、')+'。'+clearance.notes.join('');
     saveDraft();

@@ -5,14 +5,14 @@
   const overlay=v=>v?.config??v?.plan??v;
   function samePlacement(e,p){
     const c=overlay(e);
-    return c.subject===p.subject&&c.session===p.session&&(c.side??c.hand)===p.side&&
+    return (!c.study_id||c.study_id===(p.study_id??'hf-lab'))&&c.subject===p.subject&&c.session===p.session&&(c.side??c.hand)===p.side&&
       (!(c.channel_map??c.channels)||(c.channel_map??c.channels).join(',')===p.channels.join(','));
   }
   const evidenceNames={pilot:'第二階段前測驗收',electrode:'同次貼片與電極檢查',signal:'10 秒基線及兩肌群指定收縮',
     AD:'前三角肌有效 MVC',UT:'上斜方肌有效 MVC',side:'正確側面的量角器校驗',front:'正確正面的量角器校驗',
     sync:'前測同步驗證',setting:'條件及設備設定'};
   async function digest(b){
-    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await b.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('');
+    return LabStorage.sha256(b);
   }
   function sameStructure(x,y){return C.canonical(x)===C.canonical(y);}
   function sameCapture(c,p){
@@ -26,25 +26,6 @@
         r.sample.sd<=p.limits.stableSD&&r.sample.time_coverage_pct>=p.limits.coveragePct&&r.sample.valid_pct>=p.limits.validPct&&
         r.sample.max_gap_ms<=p.limits.maxGap&&r.sample.inferred_fps>=p.limits.fps)&&
       c.calibration.mae<=p.limits.mae&&c.calibration.rmse<=p.limits.rmse&&c.calibration.max<=p.limits.max;
-  }
-  async function rawMVC(record,entries){
-    const r=record.value;
-    if(r.measurement_mode!=='mvc'||!r.valid||!r.confirmed||!r.operator||r.trials?.length!==3)return false;
-    const dir=record.path.slice(0,record.path.lastIndexOf('/')+1);
-    const hashes=new Set(), values=[];
-    for(const t of r.trials){
-      const raw=entries.get(dir+'MVIC'+t.trial+'/'+t.source);
-      if(!raw||await digest(raw)!==t.sha256||hashes.has(t.sha256))return false;
-      hashes.add(t.sha256);
-      const e=A.parseEMG(await raw.text());
-      if(e.signature!==r.signature)return false;
-      try{
-        const peak=A.maximum500(e,t.selected_start,t.selected_end,r.channel);
-        if(peak.value!==t.value||peak.start!==t.start||peak.end!==t.end||A.emgTiming(e,peak.start,peak.end,r.limits).severe)return false;
-        values.push(peak.value);
-      }catch{return false;}
-    }
-    return r.value===Math.max(...values)&&new Set(r.trials.map(t=>t.trial)).size===3;
   }
   async function loadFiles(files){
     const entries=new Map(), docs=[];
@@ -79,10 +60,17 @@
         Object.values(e.checks).every(r=>r.coverage_pct>=p.limits.emgPct&&r.timing?.max_gap_ms<=p.limits.emgMaxGap&&!r.timing?.severe))
         kinds.signal??=d;
       if(e.method==='maximum_of_3_selected_hold_500ms_processed_means'&&e.muscle===p.channels[e.channel-1]&&['AD','UT'].includes(e.muscle)){
-        try{if(await rawMVC(d,inventory.entries))kinds[e.muscle]??=d;}catch{}
+        try{
+          const path=d.path.slice(0,d.path.lastIndexOf('/')+1);
+          await A.verifyMVCReference(e,t=>inventory.entries.get(path+'MVIC'+t.trial+'/'+t.source),digest);
+          const current=kinds[e.muscle];
+          if(!current)kinds[e.muscle]=d;
+          else if(current.sha256!==d.sha256)notes.push('同一肌群有多個 MVC 參考版本，請只匯入核定版本：'+e.muscle);
+        }catch{}
       }
       if(['side','front'].includes(e.view)&&e.calibration?.pass&&sameCapture(e,p))kinds[e.view]??=d;
     }
+    for(const m of ['AD','UT'])if(notes.some(n=>n.endsWith('版本：'+m)))delete kinds[m];
     for(const m of ['AD','UT'])if(kinds[m]&&kinds.signal?.value.signature!==kinds[m].value.signature)delete kinds[m];
     if(kinds.AD&&kinds.UT){
       const a=kinds.AD.value,b=kinds.UT.value;
