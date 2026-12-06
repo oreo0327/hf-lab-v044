@@ -193,11 +193,14 @@
     if (e.meta?.session || e.meta?.session_id) {
       required((e.meta.session ?? e.meta.session_id) === c.session,'EMG 檔頭的貼片紀錄不一致');
     }
-    for (const ref of t.mvc ?? []) {
-      required(samePlacement(ref,c) && ref.signature === e.signature && (!ref.measurement_mode||ref.measurement_mode==='mvc') && ref.muscle === c.channels[ref.channel-1],
-        'MVC 參考的貼片紀錄、通道或訊號設定不符');
-    }
-    required(new Set((t.mvc ?? []).map(x=>x.channel)).size === (t.mvc ?? []).length, '同一肌群有重複 MVC 參考');
+    const mvc=[1,2].map(channel=>{
+      const refs=(t.mvc??[]).filter(r=>r.channel===channel);
+      if(refs.length>1)return {channel,quality_hold:'同一肌群有重複 MVC 參考，請核對版本'};
+      const ref=refs[0];
+      if(!ref||ref.quality_hold)return ref;
+      return samePlacement(ref,c)&&ref.signature===e.signature&&(!ref.measurement_mode||ref.measurement_mode==='mvc')&&ref.muscle===c.channels[channel-1]?
+        ref:{channel,quality_hold:'MVC 受測者、貼片、肌群、通道或處理設定不符'};
+    });
     if (t.electrode) required(samePlacement(t.electrode,c), '電極紀錄的受測者、貼片或通道不符');
     for (const q of t.signalQuality ?? []) required(samePlacement(q,c,q.channel_map) && q.signature === e.signature, '訊號品質紀錄與正式 EMG 不符');
     required((t.signalQuality ?? []).length <= 1,'同次貼片有重複訊號品質紀錄');
@@ -239,7 +242,7 @@
       if (t.side.meta.review_required || t.front.meta.review_required) flags.push('source_review');
       if (!t.side.meta.angle_validation?.pass || !t.front.meta.angle_validation?.pass) flags.push('angle_validation_missing_or_failed');
       const signal = iv.coverage_pct >= p.emgPct && !timing.severe ? iv.processed : [null,null];
-      const pct = [1,2].map(ch=>A.percent(signal[ch-1],(t.mvc??[]).find(r=>r.channel===ch),c,e.signature,ch));
+      const pct = [1,2].map(ch=>A.formalMVCPercent(signal[ch-1],mvc[ch-1],c,e.signature,ch));
       flags.push(...pct.map(x=>x.flag).filter(Boolean));
       const angle = (v,l,h) => v.frames.filter(r=>+r.epoch_ms>=l && +r.epoch_ms<h && validAngle(r)).map(r=>+r.angle_deg);
       const sa = angle(t.side,a,b), fr = angle(t.front,fa,fb);
@@ -275,6 +278,7 @@
         out[muscle+'_mean_uV']=signal[i];
         out[muscle+'_pctMVC']=pct[i].value;
         out[muscle+'_reference_id']=pct[i].reference_id??null;
+        out[muscle+'_mvc_quality_reason']=pct[i].reason??null;
         out[muscle+'_reference_value']=pct[i].reference_value??null;
         out[muscle+'_reference_method']=pct[i].method??null;
       });
@@ -296,7 +300,7 @@
     }
     return [...groups.values()].map(rs=>{
       const first=rs[0];
-      const out=Object.fromEntries(['study_id','planned_trial_id','attempt_id','analysis_version','AD_reference_id','UT_reference_id','AD_reference_value','UT_reference_value','AD_reference_method','UT_reference_method','key','trial_id','measurement_id','cloud_room','cloud_revision','cloud_hash','measurement_mode','date','subject','condition','height','tilt','trial','attempt','session','side','ch1_muscle','ch2_muscle','settings_id'].map(k=>[k,first[k]]));
+      const out=Object.fromEntries(['study_id','planned_trial_id','attempt_id','analysis_version','AD_reference_id','UT_reference_id','AD_reference_value','UT_reference_value','AD_reference_method','UT_reference_method','AD_mvc_quality_reason','UT_mvc_quality_reason','key','trial_id','measurement_id','cloud_room','cloud_revision','cloud_hash','measurement_mode','date','subject','condition','height','tilt','trial','attempt','session','side','ch1_muscle','ch2_muscle','settings_id'].map(k=>[k,first[k]]));
       const mapMatches = rs.every(r=>['study_id','key','planned_trial_id','attempt_id','measurement_mode','measurement_id','cloud_room','cloud_revision','cloud_hash','date','subject','condition','height','tilt','trial','attempt','session','side','ch1_muscle','ch2_muscle','settings_id','AD_reference_id','UT_reference_id','AD_reference_value','UT_reference_value','AD_reference_method','UT_reference_method'].every(k=>r[k]===first[k]));
       const complete = rs.length===2 && rs.some(r=>r.cycle===1) && rs.some(r=>r.cycle===2);
       const ok = complete && mapMatches && rs.every(r=>r.review_required===false);

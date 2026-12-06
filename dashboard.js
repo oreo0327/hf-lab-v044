@@ -3,7 +3,6 @@
   const root=document.getElementById('dashboard');
   const q=id=>document.getElementById(id);
   const board=q('dash-main'), team=q('dash-team');
-  const teamState=q('cloudDevices'), roles=q('cloudRoleSwitch'), roleHint=q('cloudRoleHint');
   if(!root||!q('cloudCenter'))return;
   const config=q('planForm')?.closest('section');
   if(config){config.id='dash-plan';board.append(config);}
@@ -11,9 +10,12 @@
   board.insertBefore(q('ownerWorkspaces'),config);
   board.append(q('progress'));
   const dock=q('dash-roles');
-  if(roles&&roleHint){dock.append(roles,roleHint);}
-  const openTeam=q('dash-team-content');
-  if(teamState)openTeam.append(teamState);
+  function dockCloud(){
+    const teamState=q('cloudDevices'),roles=q('cloudRoleSwitch'),roleHint=q('cloudRoleHint');
+    if(roles&&roleHint)dock.append(roles,roleHint);
+    if(teamState)q('dash-team-content').append(teamState);
+  }
+  dockCloud();window.addEventListener('hf-cloud-loaded',dockCloud);
   const chart=q('dash-tasks');
   let phase;
   let teamUpdate=null;

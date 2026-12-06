@@ -10,26 +10,26 @@
 <a class="skip-link" href="#roles">跳到角色選擇</a>
 <header class="studio-header">
   <a class="studio-brand" href="index.html" aria-label="HF Lab 首頁"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M3 17h7l3-9 5 16 4-10 2 3h5"/></svg></span>HF Lab<span class="brand-sub">Human Factors Research Studio</span></a>
-  <nav aria-label="主要導覽"><a href="learn.html">操作教學</a><a class="studio-button" href="join.html">加入房間</a></nav>
+  <nav aria-label="主要導覽"><a href="learn.html">操作教學</a><a href="leader.html#cloudCenter">團隊同步（選用）</a></nav>
 </header>
 <main>
   <section class="studio-intro" aria-labelledby="home-title">
     <div><p class="intro-context">人因工程實驗 · 姿勢辨識與肌電量測</p>
-      <h1 id="home-title">今天，你負責<br>哪個任務？</h1>
-      <p>選擇工作頁，核對團隊發布的試次與檔名，再開始量測。</p>
-      <div class="studio-actions"><a href="#roles" class="studio-button">選擇角色 <span aria-hidden="true">↓</span></a><a href="practice.html">無設備練習</a></div></div>
+      <h1 id="home-title">快速實驗</h1>
+      <p>選擇受測者與條件，確認設備後開始本機量測。</p>
+      <div class="studio-actions"><a href="leader.html?quick=1" class="studio-button">開始快速實驗</a><a href="practice.html">無設備練習</a></div></div>
     <div class="studio-art" aria-hidden="true"><span class="trace-circle"></span><img src="assets/gohow/welcome.png" alt=""><svg viewBox="0 0 360 180" preserveAspectRatio="xMidYMid meet"><path d="M1 99H64l14-38 17 64 23-105 33 151 28-86 15 35 14-21h48l14-28 17 59 17-52 14 21h40"/><path class="trace-secondary" d="M16 144Q84 133 147 144T274 144T342 144"/></svg></div>
   </section>
   <section id="roles" class="studio-roles" aria-labelledby="role-title">
-    <div class="studio-section-head"><div><h2 id="role-title">實驗工作頁</h2><p>團隊共用同一份設定，每個角色獨立保存原始資料。</p></div><a href="learn.html#progress">實驗進度地圖 ↗</a></div>
+    <div class="studio-section-head"><div><h2 id="role-title">實驗工作頁</h2><p>可直接開啟既有工作頁，使用同一份本機設定。</p></div><a href="learn.html#progress">實驗進度地圖 ↗</a></div>
     <div class="hero-links studio-role-grid">
-      <a href="leader.html" class="studio-role lead"><img class="role-gohow" src="assets/gohow/lead.png" alt=""><span data-icon="console" aria-hidden="true"></span><strong>實驗負責人</strong><small>開啟房間、發布試次與確認設備</small><b aria-hidden="true">↗</b></a>
-      <a href="capture.html?view=front" class="studio-role front"><img class="role-gohow" src="assets/gohow/front.png" alt=""><span data-icon="camera" aria-hidden="true"></span><strong>正面攝影</strong><small>外展角校驗、錄影與同步事件</small><b aria-hidden="true">↗</b></a>
-      <a href="capture.html?view=side" class="studio-role side"><img class="role-gohow" src="assets/gohow/side.png" alt=""><span data-icon="angle" aria-hidden="true"></span><strong>側面攝影</strong><small>前舉角校驗、錄影與自動分段</small><b aria-hidden="true">↗</b></a>
+      <a href="leader.html?quick=1" class="studio-role lead"><img class="role-gohow" src="assets/gohow/lead.png" alt=""><span data-icon="console" aria-hidden="true"></span><strong>實驗負責人</strong><small>選擇受測者、條件與設備</small><b aria-hidden="true">↗</b></a>
+      <a href="capture.html?view=front&amp;quick=1" class="studio-role front"><img class="role-gohow" src="assets/gohow/front.png" alt=""><span data-icon="camera" aria-hidden="true"></span><strong>正面攝影</strong><small>外展角校驗、錄影與同步事件</small><b aria-hidden="true">↗</b></a>
+      <a href="capture.html?view=side&amp;quick=1" class="studio-role side"><img class="role-gohow" src="assets/gohow/side.png" alt=""><span data-icon="angle" aria-hidden="true"></span><strong>側面攝影</strong><small>前舉角校驗、錄影與自動分段</small><b aria-hidden="true">↗</b></a>
       <a href="tools.html?role=emg" class="studio-role emg"><img class="role-gohow" src="assets/gohow/emg.png" alt=""><span data-icon="pulse" aria-hidden="true"></span><strong>EMG／MVC</strong><small>肌群、電極、基線與最大出力</small><b aria-hidden="true">↗</b></a>
       <a href="tools.html" class="studio-role data"><img class="role-gohow" src="assets/gohow/carrying.png" alt=""><span data-icon="folder" aria-hidden="true"></span><strong>資料整理</strong><small>檔案配對、複核與 R 匯出</small><b aria-hidden="true">↗</b></a>
       <a href="helper.html" class="studio-role helper"><img class="role-gohow" src="assets/gohow/helper.png" alt=""><span data-icon="clipboard" aria-hidden="true"></span><strong>現場實驗協助</strong><small>料盒、設備與場地核對</small><b aria-hidden="true">↗</b></a>
     </div>
   </section>
-  <footer class="studio-footer"><span>HF Lab v0.4.5</span><a href="manual.html">研究操作手冊</a><a href="pilot.html">第二階段前測</a><a href="receiver.html">集中資料中心</a><a href="deploy044.html">部署與離線備援</a></footer>
+  <footer class="studio-footer"><span>HF Lab v0.4.6.1</span><a href="manual.html">研究操作手冊</a><a href="pilot.html">第二階段前測</a><a href="receiver.html">集中資料中心</a><a href="deploy044.html">部署與離線備援</a></footer>
 </main></body></html>

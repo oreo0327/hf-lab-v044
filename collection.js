@@ -21,11 +21,11 @@
     mount.dataset.state=kind;
   };
   const rows=document.getElementById('receiverRows');
-  let busy=false,timer,detected=false,opening;
-  mount.innerHTML='<details><summary>集中檔案接收</summary><label>Firebase 房間代碼<input data-room autocomplete="off"></label><label>本角色接收端授權碼<input data-code type="password" autocomplete="off"></label>'+
+  let busy=false,retryRequested=false,timer,detected=false,opening;
+  mount.innerHTML='<details><summary>集中檔案接收（選用）</summary><label>Firebase 房間代碼<input data-room autocomplete="off"></label><label>本角色接收端授權碼<input data-code type="password" autocomplete="off"></label>'+
     '<div class="buttons"><button type="button" data-connect>授權與讀取待傳狀態</button><button type="button" data-forget class="secondary">清除本機授權碼</button></div>'+
     (role==='data'?'<label>既有 MVC 研究 ZIP<input data-mvc-offline type="file" accept=".zip"></label><button data-mvc-send type="button" class="secondary">保存並傳送既有 MVC 封存</button><label>搜尋受測者、條件、模式或檔名<input data-filter type="search"></label><button data-cancel class="secondary">解除待核對的 FlexVolt 監控</button><p data-count></p><label>批次配對確認人<input data-reviewer maxlength="48"></label><label><input type="checkbox" data-reviewed> 已人工核對批次內每一筆作業肌電屬於此試次及貼片</label><button type="button" data-bundle>下載篩選結果 ZIP</button>':'')+
-    '<div class="transfer-receipt"><img data-transfer-scene src="assets/gohow/carrying.png" alt="" hidden><p role="status">等待檢查此網站是否由實驗室接收端提供。</p></div></details>';
+    '<div class="transfer-receipt"><img data-transfer-scene src="assets/gohow/carrying.png" alt="" hidden><p role="status">未啟用集中接收。本機保存與下載照常使用。</p></div></details>';
   async function api(route,{method='GET',body,headers={},timeout=20000,room=selectedRoom()}={}){
     let authentication={};
     if(route!=='health'){
@@ -106,7 +106,7 @@
   }
   async function flush(){
     clearTimeout(timer);
-    if(busy)return;
+    if(busy){retryRequested=true;return;}
     busy=true;
     try{
       const items=(await list()).filter(f=>f.meta.role===role&&f.meta.room===selectedRoom()&&readToken(f.meta.room));
@@ -117,7 +117,10 @@
         window.dispatchEvent(new CustomEvent('hf-research-receipts',{detail:{room:selectedRoom(),files}}));render();
       }
     }catch(e){status('本機已保存，待補傳。'+e.message,'pending');timer=setTimeout(flush,30000);}
-    finally{busy=false;}
+    finally{
+      busy=false;
+      if(retryRequested){retryRequested=false;queueMicrotask(flush);}
+    }
   }
   async function saved(record,{defer=false}={}){
     if(!record.saved)return;
@@ -314,8 +317,11 @@
   }
   window.HFCollect={saved,arm,seal,retry:flush};
   q('[data-room]').value=params.get('room')??'';
-  window.addEventListener('hf-receiver-identity',()=>{if(!busy&&role!=='data'&&readToken())flush();});
+  window.addEventListener('hf-receiver-identity',()=>{if(role!=='data'&&readToken())flush();});
   addEventListener('online',flush);
-  connect().catch(e=>status(e.message));
+  const advanced=params.get('receiver')==='1'||/\/receiver\.html$/.test(location.pathname);
+  if(advanced)connect().catch(e=>status(e.message));
+  else if(readToken())flush();
+  q('details').addEventListener('toggle',()=>{if(q('details').open&&readToken())connect().catch(e=>status(e.message));});
 })();
 

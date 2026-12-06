@@ -46,11 +46,11 @@
         const e=mvc.events.findLast(x=>x.group===g&&x.action==='select');
         if(groups.has(g)&&!mvc.events.some(x=>x.action==='revoke'&&x.ref===e.ref)){
           const ref=mvc.refs.find(r=>r.reference_id===e.ref);
-          if(ref)approved.add(ref.subject+'/'+ref.muscle);
+          if(ref?.mvc_quality_policy===A.mvcQualityPolicy.version)approved.add(ref.subject+'/'+ref.muscle);
         }
       }
       const sourceKeys=(await S.list()).filter(x=>x.startsWith('mvc045/source/'));
-      const uniqueRounds=new Set(mvc?.reviews.filter(r=>r.group.startsWith(study+'/')).map(r=>[r.subject,r.muscle,r.trial].join('/')));
+      const uniqueRounds=new Set(mvc?.reviews.filter(r=>r.status==='pass'&&r.group.startsWith(study+'/')).map(r=>[r.subject,r.muscle,r.trial].join('/')));
       const validRoom=study==='hf-lab'&&receipts?.room&&(window.HFCloud?.planView?.()?.room??receipts.room)===receipts.room;
       const backup=new Map();
       if(validRoom)for(const f of receipts.files){
@@ -65,7 +65,7 @@
       cell('集中端另有實際備份',validRoom?new Set([...backup.values()].filter(x=>x.roles.size===3).map(x=>x.planned)).size+'/180（已查核房間）':'尚未讀取已授權的接收端備份紀錄');
       cell('Firebase 已確認進度',study==='hf-lab'&&cloud?.room&&cloud.mode==='formal'?cloud.collected+'/180（目前房間）':'未取得正式房間同步證據');
       cell('最近一份本機分析',metrics?metrics.reviewed.length+'/180 經複核 · '+metrics.eligible.length+'/180 合格'+
-        (newest.reanalysis_required?' · MVC 版本已變更，需重新計算':''):'尚無可核對的新版分析摘要');
+        (newest.reanalysis_required||newest.mvc_quality_policy!==A.mvcQualityPolicy.version?' · 請以目前的 MVC 品質規則重新計算':''):'尚無可核對的新版分析摘要');
       status.textContent='已完成本機核對。不同裝置的研究原件需先匯入或核對接收憑證。';
     }catch(e){status.textContent='無法讀取研究索引：'+e.message;}
     finally{btn.disabled=false;}

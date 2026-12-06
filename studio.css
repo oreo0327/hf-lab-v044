@@ -21,6 +21,9 @@ button:disabled{opacity:.65}
 .brand-mark svg{width:26px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 .brand-sub{display:block;color:#4b6280;font-weight:620;font-size:11px;letter-spacing:.02em}
 .studio-button,.studio-header a.studio-button{display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:8px 16px;text-decoration:none;color:#fff!important}
+.quick-local :is(.dash-hero,#dash-team,#dash-current,#dash-roles,.dash-nav a[href="#dash-overview"],.dash-nav a[href="#dash-current"],.dash-nav a[href="#cloudCenter"],.dash-nav a[href="#dash-team"],.dash-nav a[href="#dash-roles"],.dash-nav a[href="receiver.html"]){display:none}
+.quick-local .studio-console{display:block}
+.quick-local #planForm fieldset{margin-bottom:.8rem}
 .studio-home main{padding-top:22px}
 .studio-intro{position:relative;overflow:hidden;display:grid;grid-template-columns:1fr .8fr;align-items:center;gap:25px;background:#d5e5fb;padding:clamp(24px,5vw,64px);border-radius:24px;min-height:330px}
 .studio-intro h1{color:#1d3c68;font-size:clamp(37px,6.4vw,80px);line-height:1.07;letter-spacing:-.06em;margin:.18em 0 .3em}

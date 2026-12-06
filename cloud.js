@@ -1,8 +1,26 @@
 /* Firebase Auth and RTDB management. Measurements remain local. */
-(function(){
+(function startCloud(){
   'use strict';
-  const C=HFCloudState,M=HFModes,F=window.HFFirebase, panel=document.getElementById('cloudCenter');
+  const C=HFCloudState,M=HFModes,panel=document.getElementById('cloudCenter');
   if(!panel)return;
+  const intent=new URL(location.href);
+  const dedicated=['leader','join'].includes(panel.dataset.role)||/\/receiver\.html$/.test(intent.pathname);
+  if(intent.searchParams.get('quick')==='1'||!dedicated&&!C.roomOK(intent.searchParams.get('room'))&&intent.searchParams.get('team')!=='1'){
+    panel.hidden=true;return;
+  }
+  if(!panel.dataset.assetsLoaded){
+    panel.dataset.assetsLoaded='loading';
+    const load=src=>new Promise(resolve=>{
+      const script=document.createElement('script');script.src=src;
+      script.onload=script.onerror=resolve;document.head.append(script);
+    });
+    Promise.all([load('cloud-config.js'),load('cloud-sdk.js')]).then(()=>{
+      panel.dataset.assetsLoaded='yes';startCloud();
+      window.dispatchEvent(new Event('hf-cloud-loaded'));
+    });
+    return;
+  }
+  const F=window.HFFirebase;
   const by=id=>document.getElementById(id);
   const rolePage=panel.dataset.role==='camera'?(new URLSearchParams(location.search).get('view')==='front'?'front':'side'):
     panel.dataset.role==='tools'?(new URLSearchParams(location.search).get('role')==='emg'?'emg':'data'):panel.dataset.role;
@@ -52,13 +70,13 @@
     '<div id="cloudCreate"><label>協作方式<select id="cloudCreateCollaboration"></select></label><label>房間量測模式<select id="cloudMode"></select></label><button type="button" id="cloudNew">建立房間</button></div></div>'+
     '<section id="cloudRoomView" hidden><h3 id="cloudRoomTitle"></h3><p id="cloudTask"></p><p id="cloudPlan"></p><p id="cloudVersions"></p><p id="cloudAwait"></p><p id="cloudModeStatus"></p>'+
     '<div id="cloudNames"></div><div id="cloudDevices"></div><details id="cloudDiagnostics" data-pro-only><summary>設定識別與稽核</summary><p id="cloudStamp"></p><p id="cloudRows"></p></details>'+
-    '<div id="cloudOperator" hidden><div class="buttons"><button type="button" data-report="ack">接收並確認版本</button><button type="button" data-report="ready">我的設備已準備</button><button type="button" data-report="recording">回報錄製開始</button><button type="button" data-report="ended">回報錄製結束</button><button type="button" data-report="saved">確認本機檔案已保存</button><button type="button" data-report="backed">確認另行備份完成</button><button type="button" data-report="fault">回報異常</button><button type="button" data-report="review">回報需複核</button></div></div>'+
+    '<div id="cloudOperator" hidden><button type="button" id="cloudPrepare">確認設定並回報就緒</button><div id="cloudRoutineReports" class="buttons"></div><details class="cloudAdvanced"><summary>個別回報與異常處理</summary><div class="buttons"><button type="button" data-report="ack">接收並確認版本</button><button type="button" data-report="ready">我的設備已準備</button><button type="button" data-report="recording">回報錄製開始</button><button type="button" data-report="ended">回報錄製結束</button><button type="button" data-report="saved">確認本機檔案已保存</button><button type="button" data-report="backed">確認另行備份完成</button><button type="button" data-report="fault">回報異常</button><button type="button" data-report="review">回報需複核</button></div></details></div>'+
     '<div id="cloudLeader" hidden><label>房間協作方式<select id="cloudCollaboration"></select></label><p id="cloudCollaborationHint"></p><details id="cloudTeam"><summary>邀請與分配組員</summary><div id="cloudInvitation"></div><div id="cloudMembers"></div></details><p id="cloudProgress"></p>'+
     '<div id="cloudRoleSwitch" class="buttons"></div><p id="cloudRoleHint" role="status"></p>'+
     '<details id="cloudRecovery"><summary>舊 MVC 房間恢復</summary><p id="cloudRecoveryState"></p><label>對應 FlexVolt 原件<input id="cloudRecoveryFile" type="file" accept=".txt,.csv"></label><label>核對原 session、操作者及原因<textarea id="cloudRecoveryReason"></textarea></label><button type="button" id="cloudArchiveMVC">保存事後證據，封存舊控制</button></details>'+
     '<details id="cloudStaff"><summary>共同負責人與安全交接</summary><label>對方 Firebase UID<input id="cloudStaffId" autocomplete="off"></label><button type="button" id="cloudStaffInvite">邀請共同管理</button><div id="cloudStaffList"></div></details>'+
-    '<p>從設定精靈建立並發布。設備確認及準備完成後，再鎖定並宣布開始。</p><div class="buttons"><button type="button" id="cloudLock">確認必要設備並鎖定</button><button type="button" id="cloudFinish">完成本次並準備下一次</button><button type="button" id="cloudNext">發布下一預定次</button><button type="button" id="cloudRedoPlan">發布重測設定</button></div>'+
-    '<label>狀態原因（取消或要求重測必填）<select id="cloudReason"></select></label><div class="buttons" id="cloudTransitions"></div>'+
+    '<p>從設定精靈建立並發布。設備確認及準備完成後，再鎖定並宣布開始。</p><div class="buttons"><button type="button" id="cloudStartTeam">核對設備並宣布開始</button><button type="button" id="cloudFinish">完成本次並準備下一次</button><button type="button" id="cloudNext">發布下一預定次</button></div>'+
+    '<details id="cloudManagement"><summary>進階階段與異常處理</summary><div class="buttons"><button type="button" id="cloudLock">確認必要設備並鎖定</button><button type="button" id="cloudRedoPlan">發布重測設定</button></div><label>狀態原因（取消或要求重測必填）<select id="cloudReason"></select></label><div class="buttons" id="cloudTransitions"></div></details>'+
     '<div class="buttons"><button type="button" id="cloudBackup">下載雲端管理紀錄</button><button type="button" id="cloudClose">關閉房間</button><button type="button" id="cloudPurge" class="danger">刪除已關閉的房間</button></div></div></section>'+
     '<p id="cloudMessage" role="status"></p><p id="cloudPending"></p><button type="button" id="cloudRetry" class="secondary" hidden>重新同步待傳紀錄</button> <a href="manual-cloud.html">房間與本機備援手冊</a></details>';
   for(const [key,label] of Object.entries(C.roles))by('cloudRole').add(option(key,label));
@@ -100,7 +118,7 @@
   }
   const error=e=>{
     const detail=e?.message||String(e);
-    message('⚠ '+(/permission.?denied/i.test(detail)?'Firebase 拒絕操作。請核對房間權限、主要裝置、版本與目前階段。':detail));
+    message('⚠ '+(/permission.?denied/i.test(detail)?'Firebase 拒絕操作。請核對房間權限、主要裝置、版本與目前階段。原始資料可在本機保存。':detail));
   };
   // These guards are also called by the original local recording workflow.
   function localVersionMatches(){
@@ -424,6 +442,16 @@
     by('cloudReason').value='none';message('✓ 伺服器已確認「'+C.states[next]+'」。');
     return {...destination,at:Date.now()};
   }
+  action('cloudStartTeam',async()=>{
+    const currentRoom=room;
+    let state=view.control;
+    if(!ownerRoom()||!['published','ready','locked'].includes(state?.phase))throw Error('請先發布並等本次設備確認設定及準備。');
+    for(const [previous,next] of [['published','ready'],['ready','locked'],['locked','recording']]){
+      if(state.phase!==previous)continue;
+      if(currentRoom!==room)throw Error('房間已切換，請回原房間確認設定。');
+      state=await transition(next,state);
+    }
+  });
   action('cloudLock',async()=>{
     const currentRoom=room, current=view.control;
     if(!ownerRoom()||!['published','ready'].includes(current?.phase))throw Error('請先發布並確認本次必要設備。');
@@ -536,7 +564,7 @@
     flushing=true;
     try{
       const rows=(await queue.list()).filter(x=>x.uid===me.uid&&x.snapshot.room===room).sort((a,b)=>{
-        const rank=x=>x.slot?5+Object.keys(HFPlan.fileLabels).indexOf(x.stage)/10:C.reportOrder.indexOf(x.stage)+(C.reportOrder.indexOf(x.stage)>=5?1:0);
+        const rank=x=>x.slot?5+HFPlan.cloudFileStates().indexOf(x.stage)/10:C.reportOrder.indexOf(x.stage)+(C.reportOrder.indexOf(x.stage)>=5?1:0);
         return rank(a)-rank(b)||a.queued-b.queued;
       });
       let count=0,blocked=0;
@@ -581,6 +609,12 @@
     return true;
   }
   window.HFCloud.report=report;
+  action('cloudPrepare',async()=>{
+    if(!applied||!C.same(view.control,applied))throw Error('目前設定仍未同步，請等頁面確認版本。');
+    const snap={...applied};
+    if(!C.same(snap,ackSnapshot)&&!await report('ack',snap,{strict:true}))throw Error('目前裝置未獲授權確認版本。');
+    if(rolePage!=='data'&&!await report('ready',snap,{strict:true}))throw Error('目前裝置未獲授權回報準備。');
+  });
   action('cloudRetry',async()=>{assertOnline();await flush();});
   function roomFileRecords(p){
     if(!observed)return [];
@@ -622,13 +656,13 @@
     if(complete&&!view.reports?.[snap.id]?.[actor]?.ended)await attempt(()=>report('ended',snap,{strict:true}));
     for(const entry of sets.filter(Boolean)){
       const slot='mvc'+entry.trial;
-      for(const status of Object.keys(HFPlan.fileLabels))
+      for(const status of HFPlan.cloudFileStates())
         if(records.some(r=>r.slot===slot&&r.file===entry.canonical&&r.status===status))
           await attempt(()=>sendFile(snap,slot,entry.canonical,status,{attempt:entry.attempt}));
     }
     if(complete){
       for(const [slot,file] of [['ref',M.names(p).ref],['pack',M.names(p).pack]])
-        for(const status of Object.keys(HFPlan.fileLabels))
+        for(const status of HFPlan.cloudFileStates())
           if(records.some(r=>r.slot===slot&&r.file===file&&r.status===status))await attempt(()=>sendFile(snap,slot,file,status));
       await attempt(()=>report('saved',snap,{strict:true}));
       for(const [evidence,stage] of [['manualBackup','backed'],['receiverVerified','collected']])
@@ -641,7 +675,7 @@
     if(p.cloud_room!==room||usingLocal)throw Error('請開啟原房間後重新同步。');
     const payload=C.planPayload(p,M), actor=actorFor('emg');
     if(rolePage!=='emg'||!primary('emg',actor))throw Error('請使用此房間的 EMG 主要裝置同步。');
-    const records=HFPlan.fileRecords(p), stages=Object.keys(HFPlan.fileLabels), proof={};
+    const records=HFPlan.fileRecords(p), stages=HFPlan.cloudFileStates(), proof={};
     if(p.mvc_grouping==='series')return syncSeries(p,sets,bundle,records,actor);
     for(const entry of sets.filter(Boolean)){
       const candidates=Object.entries(view.plans??{}).filter(([id,r])=>sameMVC(payload,r.config)&&
@@ -841,9 +875,14 @@
       ' · '+(c?C.states[c.phase]:'草稿')+(c&&rolePage!=='leader'&&!C.same(c,applied)?' ⚠ 設定尚未更新':'');
     by('cloudOperator').hidden=!roleAccess()||!C.operatingRoles.includes(rolePage);
     const mine=view.reports?.[c?.id]?.[actorFor(rolePage)]??{};
+    by('cloudPrepare').hidden=mine.ready||rolePage==='data'&&mine.ack||!['published','ready'].includes(c?.phase);
+    by('cloudPrepare').disabled=!net()||!primary(rolePage)||!applied||!C.same(c,applied);
     if(window.HFWizard&&C.same(c,applied))window.HFWizard.controls?.();
+    const routine=by('cloudRoutineReports'), manual=panel.querySelector('#cloudOperator .cloudAdvanced .buttons');
     for(const b of panel.querySelectorAll('[data-report]')){
-      const key=b.dataset.report;b.hidden=rolePage==='data'?!['ack','review'].includes(key):key==='review';
+      const key=b.dataset.report;
+      const target=rolePage==='emg'&&['recording','ended'].includes(key)&&p?.measurement_mode!=='mvc'?routine:manual;
+      if(b.parentElement!==target)target.append(b);b.hidden=rolePage==='data'?!['ack','review'].includes(key):key==='review';
       if(p?.measurement_mode==='mvc'&&(['saved','backed'].includes(key)||p.mvc_grouping==='series'&&key==='ended'))b.hidden=true;
       if(['side','front'].includes(rolePage)&&['recording','ended'].includes(key)&&p?.measurement_mode!=='practice')b.hidden=true;
       b.disabled=!primary(rolePage)||!!mine[key]||(key==='ack'&&(!applied||!C.same(c,applied)))||(!net()&&['ack','ready','recording','review'].includes(key))||(key==='ready'&&(!mine.ack||!view.presence?.[actorFor(rolePage)]))||(key==='recording'&&!!gate())||
@@ -943,6 +982,8 @@
     for(const phase of (C.sequence[c?.phase]??[]).filter(p=>p!=='archived'))button(transitions,labels[phase],()=>transition(phase)).disabled=!net();
     by('cloudRecovery').hidden=!(isOwner()&&p?.measurement_mode==='mvc'&&['recording','saving'].includes(c?.phase)&&!view.reports?.[c.id]?.[view.primary?.emg]?.recording);
     by('cloudRecoveryState').textContent='目前已宣布開始，EMG 缺少個別回報。封存流程會保留舊歷史與實際原件，品質仍須人工核對。';
+    by('cloudStartTeam').hidden=!['published','ready','locked'].includes(c?.phase);
+    by('cloudStartTeam').disabled=!net()||!p;
     by('cloudLock').hidden=!['published','ready'].includes(c?.phase);
     by('cloudLock').disabled=!net()||!p;
     by('cloudFinish').hidden=!['recording','saving','review'].includes(c?.phase);

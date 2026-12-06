@@ -24,6 +24,7 @@
     state=(await S.get(project))?.data??empty();
   }
   function hydrate(){
+    $('offlineQuiet').value='';$('offlineQuietVerified').checked=false;
     const p=liveProfile();
     for(const name of ['session','date','side','channels','operator'])form.elements[name].value=name==='channels'?p?.channels?.join(',')??'':p?.[name]??'';
     form.elements.settings_id.value=p?.settings_id??'formal-01';
@@ -37,12 +38,13 @@
     for(const s of B.subjects)for(const m of B.muscles){
       const p=state.profiles[study+'/'+s], id=p&&B.groupId(p,s,m);
       const available=[1,2,3].filter(i=>B.sourcesBySlot(records,s,m,i).some(r=>!r.diagnostic)).length;
-      const passed=currentReviews(id).filter(Boolean).length;
+      const passed=currentReviews(id).filter(r=>r?.status==='pass').length;
       const ref=B.activeReference(state.refs,state.events,id);
-      found+=available;valid+=passed;active+=!!ref;
+      const verified=ref?.mvc_quality_policy===A.mvcQualityPolicy.version;
+      found+=available;valid+=passed;active+=verified?1:0;
       const button=document.createElement('button');button.type='button';button.className='secondary mvc-tile';
       button.setAttribute('aria-pressed',String(s===subject&&m===muscle));
-      button.textContent=s+' · '+m+' · 可解析 '+available+'/3 · 已確認 '+passed+'/3 · '+(ref?ref.value.toFixed(2)+' µV':'待核定參考值');
+      button.textContent=s+' · '+m+' · 可解析 '+available+'/3 · 已確認 '+passed+'/3 · '+(verified?ref.value.toFixed(2)+' µV':ref?'舊版待重新驗證':'待核定參考值');
       button.onclick=()=>{subject=s;muscle=m;hydrate();render();};
       targets.push(button);
     }
@@ -53,7 +55,7 @@
     const id=group(), list=state.refs.filter(x=>x.mvc_group_id===id), ref=B.activeReference(list,state.events,id);
     const value=$('mvcVersions').value;
     pick('mvcVersions',list.map((x,i)=>({value:x.reference_id,label:'第 '+(i+1)+' 版 · '+x.value.toFixed(2)+' µV'+
-      (ref?.reference_id===x.reference_id?' · 有效':state.events.some(e=>e.action==='revoke'&&e.ref===x.reference_id)?' · 已撤銷':'')})));
+      (ref?.reference_id===x.reference_id?(x.mvc_quality_policy===A.mvcQualityPolicy.version?' · 已選用':' · 舊版待驗證'):state.events.some(e=>e.action==='revoke'&&e.ref===x.reference_id)?' · 已撤銷':'')})));
     if(list.some(x=>x.reference_id===value))$('mvcVersions').value=value;
     const current=list.find(x=>x.reference_id===$('mvcVersions').value);
     $('mvcVersionInfo').textContent=current?[current.reference_id,'理由：'+current.reason,'各次 µV：'+current.trials.map(t=>t.value.toFixed(2)).join('／'),
@@ -65,7 +67,7 @@
       const selected=currentReviews(group())[i-1], prev=currentReviews(group())[i-2];
       const src=records.find(x=>x.source_id===selected?.source_id), prior=records.find(x=>x.source_id===prev?.source_id);
       const notice=i>1?B.timingNotice(prior,src):null;
-      append($('mvcCompare'),'h3','第 '+i+' 次收縮'+(selected?' · 已確認 '+selected.peak.value.toFixed(2)+' µV':' · 待複核'));
+      append($('mvcCompare'),'h3','第 '+i+' 次收縮'+(selected?' · '+(A.mvcStatusLabels[selected.status]??'舊版待驗證')+(selected.peak?' '+selected.peak.value.toFixed(2)+' µV':''):' · 待複核'));
       if(notice)append($('mvcCompare'),'p',notice.estimated_interval_ms===null?'缺少可比錄製時鐘，無法確認休息是否足夠。':
         '兩檔錄製間隔約 '+(notice.estimated_interval_ms/1000).toFixed(2)+' 秒。'+(notice.flag==='possible_rest_under_60s'?'可能低於 SOP 60 秒。':'')+
         '此數值使用檔案時戳，實際生理休息時間待查。');
@@ -102,6 +104,11 @@
     if(r.diagnostic)return;
     const emg=A.parseEMG(await r.files[0].data.text());if(token!==generation)return;
     loaded={record:r,emg};
+    const prior=currentReviews(group())[r.round-1];
+    if(prior?.sha256===r.sha256&&prior.peak){
+      $('mvcStart').value=prior.peak.selected_start;$('mvcEnd').value=prior.peak.selected_end;
+      $('mvcReason').value=prior.reason??'';
+    }
     const chosenChannel=p?.channels.indexOf(muscle)+1;
     const plot=(channel,col,label,handler)=>{
       const div=append($('mvcWave'),'div','');
@@ -158,6 +165,13 @@
       for await(const item of B.inputs(inputs,signal)){
         signal.throwIfAborted();
         try{
+          const baseline=item.path.match(/\/Baseline\/([a-f0-9]{64})\.txt$/);
+          if(baseline){
+            const sha=await B.digest(item.data);
+            required(sha===baseline[1],'基線 SHA-256 不符');
+            await S.update(B.ID+'baseline/'+sha,old=>old??{name:sha+'.txt',files:[{name:sha+'.txt',data:item.data}]});
+            continue;
+          }
           if(!B.parseName(item.path))throw Error('未辨識為 MVC 原始檔');
           const fresh=await B.source(item.path,item.data,item);
           signal.throwIfAborted();
@@ -180,42 +194,60 @@
       try{await readAll();render();await storage();}catch(e){msg('無法讀取本機保存：'+e.message);}
     }
   };
+  $('offlinePolicy').textContent=A.mvcQualityPolicy.reason;
+  const qualityForm=HFMVCQualityForm($('offlineQuiet').closest('label'),'offlineMVC');
+  const readEvidence=(record,p,start,end)=>qualityForm.collect({plan:p,channel:p.channels.indexOf(muscle)+1,operator:p.operator,
+    reason:$('mvcReason').value.trim(),sha256:record.sha256,start,end,source:record.files[0].data,
+    quiet:$('offlineQuiet').files[0],quietConfirmed:$('offlineQuietVerified').checked});
   const range=()=>[A.num($('mvcStart').value),A.num($('mvcEnd').value)];
   function selected(){
     required(loaded&&loaded.record.source_id===$('mvcSource').value,'請等原始波形讀取完成');
     return loaded;
   }
-  $('mvcPreview').onclick=()=>{
+  $('mvcPreview').onclick=async()=>{
     try{
-      const e=B.evaluate(selected().emg,scope(),muscle,...range());
-      $('mvcCandidate').textContent='500 ms 候選 '+e.peak.value.toFixed(2)+' µV，'+e.peak.start+'～'+e.peak.end+
-        ' ms。'+(e.flags.length?'待複核：'+e.flags.join('、'):'所選區間未觸發訊號規則。');
+      const {record,emg}=selected(),p=scope(),[start,end]=range();
+      const {baseline,review}=await readEvidence(record,p,start,end);
+      const e=B.evaluate(emg,p,muscle,start,end,baseline,review,record.sha256);
+      $('mvcCandidate').textContent=(e.peak?'500 ms 候選 '+e.peak.value.toFixed(2)+' µV，'+e.peak.start+'～'+e.peak.end+' ms。 ':'')+
+        A.mvcQualityMessage(e)+(e.clipping?.selected?' '+A.mvcQualityText(e):'');
     }catch(e){$('mvcCandidate').textContent=e.message;}
   };
   $('mvcReview').onclick=async()=>{
     try{
       const {record,emg}=selected(),p=scope(), [start,end]=range(), reason=$('mvcReason').value.trim();
-      const r=await B.reviewed(record,emg,p,{start,end,reason,operator:p.operator,alias_verified:$('mvcAliasVerified').checked,source_conflict:
+      const {baseline,review}=await readEvidence(record,p,start,end);
+      const r=await B.reviewed(record,emg,p,{start,end,reason,baseline,review,confirmedInvalid:qualityForm.invalid(),operator:p.operator,alias_verified:$('mvcAliasVerified').checked,source_conflict:
         B.sourcesBySlot(records,subject,muscle,record.round).length>1});
+      if(baseline)await S.update(B.ID+'baseline/'+baseline.sha256,old=>old??{name:baseline.file.name,files:[{name:baseline.file.name,data:baseline.file}]});
       await save(s=>{
         required(!s.reviews.some(r2=>r2.sha256===r.sha256&&r2.slot!==r.slot),'相同原件已確認於另一個收縮或貼片');
         s.reviews.push(r);
       });
-      dashboard();comparison();$('mvcCandidate').textContent='已保存有效收縮 '+r.peak.value.toFixed(2)+' µV；正式參考值需核定版本。';
+      dashboard();comparison();$('mvcCandidate').textContent=r.status==='pass'?'已保存有效收縮 '+r.peak.value.toFixed(2)+' µV；正式參考值需核定版本。':
+        '已保存原始檔及複核紀錄。'+A.mvcQualityMessage(r);
     }catch(e){$('mvcCandidate').textContent=e.message;}
   };
   $('mvcCreateRef').onclick=async()=>{
     try{
       const p=scope(), refs=currentReviews(group());
-      const r=await B.reference(p,muscle,refs,$('mvcVersionReason').value.trim(),p.operator);
+      const r=await B.reference(p,muscle,refs,$('mvcVersionReason').value.trim(),p.operator,qualityForm.group());
+      await verifyReference(r);
       await save(s=>s.refs.push(r));dashboard();versions();$('mvcVersions').value=r.reference_id;versions();
-      msg('已建立不可覆寫的參考版本。請選擇是否用於正式分析。');
+      msg('已建立不可覆寫的參考版本。'+(r.mvc_spread?.review?' 三次差異 '+r.mvc_spread.pct.toFixed(1)+'%，請核對並記錄選用理由。':'請選擇是否用於正式分析。'));
     }catch(e){msg('無法建立：'+e.message);}
   };
+  async function verifyReference(r){
+    return A.verifyMVCReference(r,async (t,kind)=>kind==='baseline'?
+      (await S.get(B.ID+'baseline/'+t.baseline_evidence.sha256))?.files?.[0]?.data:
+      allRecords.find(x=>x.sha256===t.sha256)?.files?.[0]?.data,B.digest);
+  }
   for(const [id,action] of [['mvcSelectRef','select'],['mvcRevokeRef','revoke']])$(id).onclick=async()=>{
     try{
       const p=scope(), ref=$('mvcVersions').value, reason=$('mvcVersionReason').value.trim(), g=group();
       required(ref&&reason,'請選版本並填理由');
+      const version=state.refs.find(r=>r.mvc_group_id===g&&r.reference_id===ref);
+      if(action==='select')await verifyReference(version);
       let changedReference;
       await save(s=>{
         required(s.refs.some(r=>r.mvc_group_id===g&&r.reference_id===ref)&&!s.events.some(e=>e.action==='revoke'&&e.ref===ref),'這個版本已撤銷或不存在');
@@ -243,11 +275,12 @@
         '研究代號或資料格式不符，現有資料不變');
       const profiles=Object.values(doc.profiles??{}).map(B.profile);
       required(profiles.every(p=>p.study_id===doc.study_id)&&Array.isArray(doc.refs)&&Array.isArray(doc.reference_events),'研究索引缺少必要欄位');
+      const pending=[];
       for(const r of doc.refs){
         const {reference_id,...content}=r;
         const id='mvc-ref:'+await B.digest(new Blob([JSON.stringify(A.clean(content))]));
         required(r.study_id===doc.study_id&&id===reference_id,'參考版本指紋不符，現有資料不變');
-        await A.verifyMVCReference(r,t=>allRecords.find(x=>x.sha256===t.sha256)?.files?.[0]?.data,B.digest);
+        try{await verifyReference(r);}catch(error){pending.push({reference_id:r.reference_id,reason:error.message});}
       }
       const known=new Map(doc.refs.map(r=>[r.reference_id,r]));
       required(doc.reference_events.every(x=>known.get(x.ref)?.mvc_group_id===x.group&&['select','revoke'].includes(x.action)&&
@@ -260,21 +293,32 @@
         const existing=new Set(s.events.map(r=>r.group));
         for(const p of profiles)s.profiles[p.study_id+'/'+p.subject]??=p;
         for(const r of doc.refs)if(!s.refs.some(x=>x.reference_id===r.reference_id))s.refs.push(r);
+        for(const review of doc.reviews??[]){
+          if(!allRecords.some(x=>x.sha256===review.sha256)||s.reviews.some(x=>x.slot===review.slot&&x.sha256===review.sha256))continue;
+          s.reviews.push({...review,status:'review'});
+        }
         for(const event of doc.reference_events)if(!existing.has(event.group))s.events.push(event);
+        for(const entry of pending)if(!s.issues.some(x=>x.reference_id===entry.reference_id&&x.reason===entry.reason))s.issues.push(entry);
       });
       hydrate();render();
-      msg('已復原可核對的參考版本。原有本機選用紀錄仍保留；需要更換時請在版本區選擇。');
+      msg('已恢復參考版本及歷史。'+(pending.length?' '+pending.length+' 版仍待複核。選用前需重新驗證原件、維持區間與基線。':' 原有本機選用紀錄仍保留。'));
     }catch(e){msg('未恢復版本：'+e.message);}
   };
   $('mvcExport').onclick=async()=>{
     try{
       const study=form.elements.study_id.value, refs=Object.values(state.profiles).filter(p=>p.study_id===study).flatMap(p=>
         B.muscles.map(m=>B.activeReference(state.refs,state.events,B.groupId(p,p.subject,m))).filter(Boolean));
-      const report=records.map(r=>({subject:r.subject,muscle:r.muscle,round:r.round,attempt:r.attempt,source_id:r.source_id,bytes:r.bytes,
-        processing:r.signal?.settings??null,...r.signal?.audit,review_problem:r.diagnostic,locations:r.locations}));
+      const report=records.map(r=>{const q=state.reviews.findLast(x=>x.sha256===r.sha256);
+        return {subject:r.subject,muscle:r.muscle,round:r.round,attempt:r.attempt,source_id:r.source_id,bytes:r.bytes,
+          processing:r.signal?.settings??null,...r.signal?.audit,recording_clipping:r.signal?.clipping,quality_status:q?.status??'review',
+          candidate_uV:q?.peak?.value,quality_flags:q?.flags,review_problem:r.diagnostic,locations:r.locations};});
       const csv=refs.map(r=>({subject:r.subject,session:r.session,muscle:r.muscle,channel:r.channel,value_uV:r.value,
         reference_id:r.reference_id,method:r.method,quality_version:r.quality_version}));
-      const files=B.exportLayout(refs,allRecords);
+      const files=B.exportLayout(refs,allRecords,await B.localBaselines(refs));
+      for(const id of new Set(state.reviews.filter(r=>r.group.startsWith(study+'/')).map(r=>r.baseline?.sha256).filter(Boolean))){
+        const base=await S.get(B.ID+'baseline/'+id);
+        if(base?.files?.[0])files.push({name:'03_MVC/靜坐基線/'+id+'/'+base.files[0].name,data:base.files[0].data});
+      }
       const derived={kind:'offline_mvc_archive',...B.versions,study_id:study,reference_events:state.events.filter(e=>e.group.startsWith(study+'/')),
         profiles:Object.fromEntries(Object.entries(state.profiles).filter(([,p])=>p.study_id===study)),
         refs:state.refs.filter(r=>r.study_id===study),reviews:state.reviews.filter(r=>r.group.startsWith(study+'/')),issues:state.issues};

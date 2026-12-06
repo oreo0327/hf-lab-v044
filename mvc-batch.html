@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>離線 MVC 批次｜HF Lab v0.4.5</title>
+<title>離線 MVC 批次｜HF Lab v0.4.6.1</title>
 <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="role.css"><link rel="stylesheet" href="studio.css">
 <script defer src="analysis.js"></script><script defer src="formal.js"></script><script defer src="quality043.js"></script>
-<script defer src="storage.js"></script><script defer src="charts.js"></script><script defer src="mvc-batch045.js"></script><script defer src="mvc-workspace045.js"></script>
+<script defer src="storage.js"></script><script defer src="charts.js"></script><script defer src="mvc-batch045.js"></script><script defer src="mvc-quality-ui.js"></script><script defer src="mvc-workspace045.js"></script>
 <style>
 .mvc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:.75rem}
 .mvc-tile{text-align:left;min-width:0;overflow-wrap:anywhere}
@@ -27,7 +27,7 @@
 <section><h2 id="mvcGroupHeading"></h2><div class="mvc-grid"><label>收縮槽位<select id="mvcRound"><option>1</option><option>2</option><option>3</option></select></label><label>原始來源／嘗試<select id="mvcSource"></select></label></div>
 <pre class="mvc-record" id="mvcSummary"></pre><div class="mvc-wave" id="mvcWave"></div>
 <div class="mvc-grid"><label>維持開始（來源 ms）<input id="mvcStart" type="number" step="any"></label><label>維持結束（來源 ms）<input id="mvcEnd" type="number" step="any"></label></div>
-<p id="mvcCandidate" role="status"></p><label>維持區間、來源／SOP 複核依據<textarea id="mvcReason"></textarea></label>
+<details><summary>靜坐基線與品質門檻</summary><label>至少 10 秒靜坐 FlexVolt 原檔<input id="offlineQuiet" type="file" accept=".txt,.csv"></label><label><input id="offlineQuietVerified" type="checkbox">已核對靜坐資料屬同貼片與通道</label><p id="offlinePolicy"></p></details><p id="mvcCandidate" role="status"></p><label>維持區間、來源／SOP 複核依據<textarea id="mvcReason"></textarea></label>
 <label><input id="mvcAliasVerified" type="checkbox">若同一原件被冠上不同收縮檔名，我已從試次紀錄核對其正確身分。</label><div class="buttons"><button id="mvcPreview">檢查所選區間</button><button id="mvcReview">確認有效並保留複核</button></div>
 <details><summary>來源比較與各次紀錄</summary><div id="mvcCompare"></div></details></section>
 <section><h2>參考版本與正式輸出</h2><p>每組三次收縮均確認後，可建立參考版。請明確選擇正式用途的版本。撤銷保留歷史，已輸出的正式結果需重新匯出核對。</p>

@@ -44,6 +44,8 @@
   async function verify(p,inventory){
     const kinds={}, notes=[];
     const studies=inventory.docs.filter(d=>d.value?.measurement_mode!=='practice');
+    const B=globalThis.HFMVCBatch;
+    const events=B?[...studies.flatMap(d=>B.referenceEvents(d.value)),...((await root.LabStorage.get(B.ID+'project').catch(()=>null))?.data?.events??[])]:[];
     for(const d of studies){
       const e=d.value;
       if(e.kind==='pilot_result'&&e.pilot_stage===2&&e.accepted&&e.reviewer){
@@ -61,12 +63,14 @@
         kinds.signal??=d;
       if(e.method==='maximum_of_3_selected_hold_500ms_processed_means'&&e.muscle===p.channels[e.channel-1]&&['AD','UT'].includes(e.muscle)){
         try{
+          const hold=B?.referenceHold(e,events);
+          if(hold)throw Error(hold);
           const path=d.path.slice(0,d.path.lastIndexOf('/')+1);
-          await A.verifyMVCReference(e,t=>inventory.entries.get(path+'MVIC'+t.trial+'/'+t.source),digest);
+          await A.verifyMVCReference(e,(t,kind)=>inventory.entries.get(path+(kind==='baseline'?'Baseline/'+t.baseline_evidence.sha256+'.txt':'MVIC'+t.trial+'/'+t.source)),digest);
           const current=kinds[e.muscle];
           if(!current)kinds[e.muscle]=d;
           else if(current.sha256!==d.sha256)notes.push('同一肌群有多個 MVC 參考版本，請只匯入核定版本：'+e.muscle);
-        }catch{}
+        }catch(error){notes.push('MVC '+e.muscle+' · '+error.message);}
       }
       if(['side','front'].includes(e.view)&&e.calibration?.pass&&sameCapture(e,p))kinds[e.view]??=d;
     }
@@ -81,13 +85,13 @@
     const missing=Object.keys(evidenceNames).filter(k=>k==='setting'?!(p.equipment?.trim()&&p.condition&&p.readiness?.condition&&p.readiness?.devices):!kinds[k]);
     const sources=Object.fromEntries(Object.entries(kinds).map(([k,d])=>[k,{path:d.path,sha256:d.sha256,session:overlay(d.value).session,
       date:overlay(d.value).date,setting:overlay(d.value).settings_id,confirmed_by:d.value.operator??d.value.reviewer??d.value.notes??null}]));
-    const summary=await C.digest(sources), scope=await C.digest(A.qualityScope(p));
+    const summary=await C.digest(sources), scope=await C.digest({placement:A.qualityScope(p),mvc_quality_policy:A.mvcQualityPolicy.version});
     return {passed:missing.length===0,fingerprint:summary,scope,sources,missing:missing.map(k=>evidenceNames[k]),notes};
   }
   async function ready(p){
     if(p.measurement_mode!=='formal')return true;
     return p.clearance?.passed===true&&/^[a-f0-9]{64}$/.test(p.clearance.fingerprint)&&
-      p.clearance.scope===await C.digest(A.qualityScope(p));
+      p.clearance.scope===await C.digest({placement:A.qualityScope(p),mvc_quality_policy:A.mvcQualityPolicy.version});
   }
   root.HFEvidence={verify,loadFiles,ready};
 })(globalThis);

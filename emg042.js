@@ -3,8 +3,8 @@
   const M=HFModes, letEMG=new URLSearchParams(location.search).get('role')==='emg';
   document.querySelectorAll('main>section[data-role=emg],main>section[data-role=data]').forEach(s=>{s.hidden=s.dataset.role!==(letEMG?'emg':'data');});
   if(!letEMG)return;
-  let plan=null, sets=[], attempts=[1,1,1], history=[], output=null, bundle=null, ticking=null, busy=false;
-  let timerTrace=null;
+  let plan=null, sets=[], attempts=[1,1,1], history=[], output=null, bundle=null, archiveRaw=null, ticking=null, busy=false;
+  let timerTrace=null,applyRevision=0;
   const flag=(id,s)=>E(id).textContent=s;
   const idFor=(p,name)=>(p.cloud_room?'rooms/'+p.cloud_room+'/':'')+M.unique(p)+'/'+name;
   const put=(name,files,meta,zip)=>LabStorage.save({id:idFor(plan,name),name,files,zip,meta:{version:'0.4.2',measurement_mode:plan.measurement_mode,config:plan,...meta}});
@@ -22,6 +22,33 @@
   const stageNumber=()=>sets.findIndex(x=>!x)+1||4;
   const active=()=>plan;
   window.HFActiveEMG={plan:active,applyCloud:p=>apply(p,true),busy:()=>!!ticking||busy};
+
+  async function recheckStored(r,p){
+    try{
+      if(!r?.file||await hash(r.file)!==r.sha256)return null;
+      const e=A.parseEMG(await r.file.text()), d=r.baseline_evidence, b=r.baselineFile;
+      const baseline=d&&b&&await hash(b)===d.sha256?{signal:A.parseEMG(await b.text()),sha256:d.sha256,evidence:d}:null;
+      const q=A.mvcAssessment(e,p,p.channels.indexOf(p.muscle)+1,{start:r.selected_start,end:r.selected_end,sha256:r.sha256,review:r.review_evidence,baseline});
+      return q.status==='pass'?{...r,quality:q,peak:q.peak,status:'pass'}:null;
+    }catch{return null;}
+  }
+  async function verifyStoredReference(ref,rows){
+    const byTrial=t=>rows.find(r=>r.trial===t.trial&&r.sha256===t.sha256);
+    return A.verifyMVCReference(ref,(t,kind)=>kind==='baseline'?byTrial(t)?.baselineFile:byTrial(t)?.file,hash);
+  }
+  E('exportMVCRaw').onclick=async()=>{
+    try{
+      const rows=history.map((r,i)=>({name:'Original/'+(i+1)+'/'+r.original,data:r.file}));
+      const selected=E('mvcFile'+stageNumber())?.files[0];
+      if(selected)rows.push({name:'Selected/'+selected.name,data:selected});
+      if(archiveRaw)rows.push({name:'原匯入備份.zip',data:archiveRaw});
+      if(!rows.length)throw Error('目前沒有已保存或已選的原始檔。');
+      rows.push({name:'quality-review.json',data:JSON.stringify(history.map(({file,baselineFile,...r})=>r),null,2)});
+      const name=M.key(plan)+'_MVC_RAW.zip';
+      await put('MVC_原件備份',rows,{review_required:true});
+      save(name,await LabStorage.zip(rows),'application/zip');
+    }catch(error){flag('mvcResult',error.message);}
+  };
   function list(){
     HFNaming.render(E('emgNames'),plan,HFPlan.acquired(plan));
     if(plan.measurement_mode!=='mvc')return;
@@ -45,6 +72,7 @@
   async function apply(p,fromCloud=false){
     if(!fromCloud&&window.HFCloud?.enabled())throw Error('房間已啟用。請接收雲端設定，或切換本機／JSON 備援再匯入。');
     if(ticking||busy)throw Error('請停止計時，並等待本次資料完成儲存後再換設定。');
+    const revision=++applyRevision;
     if(p.measurement_mode==='formal'&&p.version==='0.4.3'&&!await HFEvidence.ready(p))throw Error('尚未完成正式設定的品質證據核對。');
     if(!fromCloud&&window.HFCloud?.enabled())throw Error('此工作頁已由房間提供設定。');
     if(p.measurement_mode==='practice')throw Error('練習資料請到練習工作台。');
@@ -59,6 +87,14 @@
       if(group(saved.meta.config)!==group(p))
         throw Error('此貼片已有同肌群與嘗試編號的 MVC 資料。請核對原設定，或由負責人另外建立嘗試，以保留原始資料。');
     }
+    const restoredSets=mvc?await Promise.all((saved?.meta?.sets??[null,null,null]).map(r=>recheckStored(r,p))):null;
+    const restoredOutput=saved?.meta?.output??null;
+    const trustedBundle=mvc&&archived?.zip instanceof Blob&&restoredSets.every(Boolean)&&
+      JSON.stringify(A.clean(archived.meta?.reference))===JSON.stringify(A.clean(restoredOutput))&&
+      await verifyStoredReference(restoredOutput,restoredSets).catch(()=>false)?archived:null;
+    await HFPlan.hydrateFiles(p);
+    if(revision!==applyRevision)return false;
+    if(ticking||busy)throw Error('操作已開始，請先完成本次儲存。');
     const same=plan&&idFor(plan,'')===idFor(p,'');
     plan=p;
     E('who').value=p.subject;E('session').value=p.session;E('side').value=p.side;E('channels').value=p.channels.join(',');
@@ -71,7 +107,7 @@
     E('mvcSection').hidden=!mvc;
     E('emgFilename').textContent=files.emg??'本次工作不需作業肌電。';
     if(!same){
-      timerTrace=null;
+      timerTrace=null;qualityForm.reset();E('mvcQuiet').value='';E('mvcQuietVerified').checked=false;flag('mvcQuality','');
       E('taskEmg').value='';E('emgConfirm').checked=false;flag('bindingState','');
       E('inspectFile').value='';E('inspectFile').dispatchEvent(new Event('change'));
       E('electrodes').querySelectorAll('input').forEach(x=>x.checked=false);E('electrodeNotes').value='';
@@ -84,16 +120,19 @@
     if(mvc){
       E('mvcChannel').value=String(p.channels.indexOf(p.muscle)+1);
       E('mvcChannel').disabled=true;
-      sets=saved?.meta?.sets??[null,null,null];attempts=saved?.meta?.attempts??[1,1,1];
-      history=saved?.meta?.history??[];output=saved?.meta?.output??null;
-      bundle=archived??null;
-      if(!(bundle?.zip instanceof Blob))bundle=null;
+      sets=restoredSets;attempts=saved?.meta?.attempts??[1,1,1];
+      history=saved?.meta?.history??[];output=restoredOutput;
+      archiveRaw=archived?.zip instanceof Blob?archived.zip:null;
+      bundle=trustedBundle;
+      if(!sets.every(Boolean))output=null;
+      if(history.length&&!sets.every(Boolean))flag('mvcResult','資料不足 · 已保存原始檔，可重新複核既有錄製或下載。');
       indexSavedFiles();
       if(sets.some(Boolean))flag('mvcResult',sets.every(Boolean)&&!bundle?
         '已恢復 3/3 次有效收縮。請補建 MVC 整包並重新同步。':
         '已恢復 '+sets.filter(Boolean).length+'/3 次有效收縮。若雲端紀錄不完整，請使用重新同步。');
     }
     list();
+    return true;
   }
   ['who','session','side','channels'].forEach(id=>E(id).disabled=true);
   for(const [id,strip] of [['copyEMG',false],['copyEMGStem',true]])E(id).onclick=async()=>{
@@ -204,6 +243,28 @@
     }catch(e){flag('conditionBaselineResult','未完成：'+e.message);}
     finally{busy=false;}
   };
+  flag('mvcPolicy',A.mvcQualityPolicy.reason);
+  const qualityForm=HFMVCQualityForm(E('mvcQuiet').closest('label'),'liveMVC');
+  async function examineMVC(){
+    const index=stageNumber(), x=mvcFiles.get(index);
+    if(!x)throw Error('請先匯入當次原始檔。');
+    const start=A.num(E('mvcStart'+index).value),end=A.num(E('mvcEnd'+index).value),channel=+E('mvcChannel').value;
+    if(!processingMatches(x.emg)||sets.some(y=>y&&y.signature!==x.emg.signature))throw Error('FlexVolt 處理設定與本次或前一次不同。');
+    const operator=E('mvcOperator').value.trim(), reason=E('mvcReason').value.trim();
+    let evidence;
+    try{evidence=await qualityForm.collect({plan,channel,operator,reason,sha256:x.sha256,start,end,source:x.file,
+      quiet:E('mvcQuiet').files[0],quietConfirmed:E('mvcQuietVerified').checked,confirmedLive:E('mvcSameSession').checked});}
+    catch(error){flag('mvcQuality','待複核 · '+error.message);throw error;}
+    const quality=A.mvcAssessment(x.emg,plan,channel,{start,end,sha256:x.sha256,...evidence});
+    const spread=A.mvcSpread([...sets.filter(Boolean).map(y=>y.peak.value),quality.peak?.value]);
+    const text=quality.clipping?.selected?A.mvcQualityText(quality):'';
+    flag('mvcQuality',A.mvcQualityMessage(quality)+' '+text+(spread?' 三次差異 '+spread.pct.toFixed(1)+'%。':''));
+    return {quality,spread,...evidence};
+  }
+  E('mvcCheckQuality').onclick=async()=>{
+    if(busy||ticking)return;
+    try{await examineMVC();}catch(e){flag('mvcQuality',e.message);}
+  };
   async function review(valid){
     if(busy||ticking)return;busy=true;
     try{
@@ -211,18 +272,15 @@
       const i=stageNumber(), x=mvcFiles.get(i), operator=E('mvcOperator').value.trim(), reason=E('mvcReason').value.trim();
       if(i>3)throw Error('三次有效收縮已完成。需補測時由負責人另開嘗試。');
       if(plan.measurement_id&&plan.mvc_grouping!=='series'&&(plan.mvc_round!==i||plan.mvc_attempt!==attempts[i-1]))throw Error('請等待負責人發布對應的收縮次數及嘗試編號，再保存本次資料。');
-      if(!x||!operator||!E('mvcSameSession').checked)throw Error('請匯入當次檔案，填確認人，並核對同次貼片。');
-      if(history.some(r=>r.sha256===x.sha256))throw Error('同一原始檔不能重複算作新的一次收縮。');
+      if(!x||!operator||valid&&!E('mvcSameSession').checked)throw Error('請匯入當次檔案及填確認人。要確認有效時，請核對同次貼片。');
+      if(sets.some(r=>r?.sha256===x.sha256)||history.some(r=>r.sha256===x.sha256&&r.trial!==i))throw Error('同一原始檔不能重複算作新的一次收縮。');
       const start=A.num(E('mvcStart'+i).value),end=A.num(E('mvcEnd'+i).value),channel=+E('mvcChannel').value;
       if(!valid&&!reason)throw Error('請填不合格原因。');
-      let peak=null;
-      if(valid){
-        if(!processingMatches(x.emg)||sets.some(y=>y&&y.signature!==x.emg.signature))throw Error('原始檔 RMS、Offset 或其他處理設定與本次設定或前一次不同。');
-        peak=A.maximum500(x.emg,start,end,channel);
-        const q=A.emgTiming(x.emg,peak.start,peak.end,plan.limits);
-        if(q.severe)throw Error('500 ms 區段的原始時間不可靠。另存不合格嘗試並補測。');
-      }
+      const result=valid?await examineMVC():await examineMVC().catch(()=>null),peak=result?.quality.peak??null;
+      if(valid&&result.quality.status!=='pass')throw Error(A.mvcQualityMessage(result.quality)+'。可下載原始檔，或選「保存不合格嘗試」。');
       const entry={trial:i,attempt:attempts[i-1],file:x.file,original:x.file.name,canonical:nameFor(i),sha256:x.sha256,
+        quality:result?.quality??null,spread:result?.spread??null,baselineFile:result?.baseline?.file??null,
+        review_evidence:result?.review,baseline_evidence:result?.baseline?.evidence,status:valid?'pass':'invalid',
         measure:plan.measurement_id?{room:plan.cloud_room,id:plan.measurement_id,rev:plan.cloud_revision,hash:plan.cloud_hash}:null,
         timer_evidence:timerTrace?.trial===i&&timerTrace.attempt===attempts[i-1]?structuredClone(timerTrace):null,
         source_clock:{type:x.emg.audit.clock,start_ms:x.emg.audit.start,end_ms:x.emg.audit.end},
@@ -246,10 +304,14 @@
     finally{busy=false;}
   }
   function buildRef(channel){
-    const trials=sets.map(r=>({...r.peak,trial:r.trial,source:r.canonical,original:r.original,sha256:r.sha256,operator:r.operator,reviewed_utc:r.reviewed_utc}));
+    const group_review={compared_originals:qualityForm.group(),source_hashes:sets.map(r=>r.sha256),operator:E('mvcOperator').value.trim(),
+      reason:E('mvcReason').value.trim(),reviewed_utc:new Date().toISOString()};
+    if(A.mvcGroupQuality(sets.map(r=>({...r.quality,sha256:r.sha256})),group_review).status!=='pass')return null;
+    const trials=sets.map(r=>({...r.peak,trial:r.trial,source:r.canonical,original:r.original,sha256:r.sha256,operator:r.operator,reviewed_utc:r.reviewed_utc,
+      review_evidence:r.review_evidence,baseline_evidence:r.baseline_evidence}));
     return {...plan,channel,muscle:plan.muscle,signature:sets[0].signature,trials,value:Math.max(...trials.map(r=>r.value)),
-      method:'maximum_of_3_selected_hold_500ms_processed_means',confirmed:true,operator:sets[2].operator,created_utc:new Date().toISOString(),valid:true,
-      review_history:history.map(({file,...r})=>r),sop_evidence:{planned_seconds:plan.phases,intervals:sets.slice(1).map((r,i)=>{
+      method:'maximum_of_3_selected_hold_500ms_processed_means',mvc_quality_policy:A.mvcQualityPolicy.version,group_review,confirmed:true,operator:sets[2].operator,created_utc:new Date().toISOString(),valid:true,
+      review_history:history.map(({file,baselineFile,...r})=>r),mvc_spread:A.mvcSpread(trials.map(t=>t.value)),sop_review:'three_valid_contractions_confirmed',sop_evidence:{planned_seconds:plan.phases,intervals:sets.slice(1).map((r,i)=>{
         const a=sets[i].source_clock,b=r.source_clock;
         const estimate=a?.type==='epoch_ms'&&b?.type==='epoch_ms'?b.start_ms-a.end_ms-1:null;
         return {before:r.trial,recording_interval_estimate_ms:estimate,possible_shorter_than_sop:estimate===null?null:estimate<plan.phases.rest*1000,
@@ -261,17 +323,27 @@
   function indexSavedFiles(){
     for(const entry of sets.filter(Boolean))note('mvc'+entry.trial,entry.canonical,'localSaved');
     if(bundle){
-      const names=M.names(plan);
+      const names=M.names(plan);note('pack',names.pack,'zipReady');
       note('ref',names.ref,'localSaved');note('pack',names.pack,'localSaved');
     }
   }
   async function ensureBundle(){
-    if(bundle||!sets.every(Boolean)||!output)return;
+    if(bundle||!sets.every(Boolean))return;
+    output??=buildRef(+E('mvcChannel').value);
+    if(!output)throw Error('待複核 · 三次差異達研究提示門檻。比對原始波形及量測紀錄，勾選確認並填依據後用「修復保存紀錄」。');
+    await verifyStoredReference(output,sets);
     const names=M.names(plan), root=M.path(plan,'MVC_'+plan.muscle);
     const files=sets.map(r=>({name:root+'/MVIC'+r.trial+'/'+r.canonical,data:r.file}));
     files.push({name:root+'/'+names.ref,data:JSON.stringify(output,null,2)});
+    for(const r of sets){
+      if(r.baseline_evidence?.origin!=='independent')continue;
+      const name=root+'/Baseline/'+r.baseline_evidence.sha256+'.txt';
+      if(!files.some(f=>f.name===name))files.push({name,data:r.baselineFile});
+    }
     for(const r of history.filter(x=>!x.valid))files.push({name:root+'/未合格/MVIC'+r.trial+'_A'+M.pad(r.attempt)+'/'+r.original,data:r.file});
     const zip=await LabStorage.zip(files);
+    if(archiveRaw)await put('MVC_封存歷史/'+await hash(archiveRaw),[],{review_required:true},archiveRaw);
+    await persistMVC();
     await put('MVC_整包',files,{reference:output},zip);
     bundle={id:idFor(plan,'MVC_整包'),zip};
     indexSavedFiles();
@@ -311,6 +383,9 @@
       ref.method!=='maximum_of_3_selected_hold_500ms_processed_means'||ref.valid!==true||
       ref.confirmed!==true||!ref.operator||ref.trials?.length!==3||ref.channel!==plan.channels.indexOf(plan.muscle)+1)
       throw Error('ZIP 的肌群、貼片、通道、雲端設定版本或有效收縮確認不符。');
+    archiveRaw=file;
+    await put('MVC_匯入原封存/'+await hash(file),[],{reference:ref,review_required:true},file);
+    await A.verifyMVCReference(ref,(t,kind)=>byPath.get(root+(kind==='baseline'?'/Baseline/'+t.baseline_evidence.sha256+'.txt':'/MVIC'+t.trial+'/'+t.source)),hash);
     const recovered=[], hashes=new Set();
     for(let i=1;i<=3;i++){
       const trial=ref.trials.find(t=>t.trial===i);
@@ -326,7 +401,12 @@
         peak.value!==trial.value||A.emgTiming(emg,peak.start,peak.end,plan.limits).severe)
         throw Error('第 '+i+' 次的處理設定、500 ms 參考值或時戳不符。');
       hashes.add(trial.sha256);
-      recovered.push({...record,trial:i,canonical,signature:emg.signature,peak,file:new File([source],record.original??canonical)});
+      const b=trial.baseline_evidence;
+      const baselineFile=b?.origin==='independent'?byPath.get(root+'/Baseline/'+b.sha256+'.txt'):source;
+      const recoveredTrial=await recheckStored({...record,trial:i,canonical,signature:emg.signature,peak,baselineFile,review_evidence:trial.review_evidence,
+        baseline_evidence:b,file:new File([source],record.original??canonical)},plan);
+      if(!recoveredTrial)throw Error('第 '+i+' 次品質證據未能恢復。');
+      recovered.push(recoveredTrial);
     }
     if(ref.value!==Math.max(...recovered.map(r=>r.peak.value)))throw Error('參考值與三次原始資料不符。');
     const zip=file.slice(0,file.size,'application/zip'), id=idFor(plan,'MVC_整包');
@@ -378,12 +458,15 @@
     return markDownload('manualBackup');
   };
   E('computeMVC').onclick=async()=>{
+    if(busy)return;
+    busy=true;
     try{
       if(!bundle)throw Error('還需要三次有效收縮並保存整包。');
       save(M.names(plan).pack,bundle.zip,'application/zip');
       flag('mvcResult','已觸發 ZIP 下載。開啟檔案，確認內含三次原始檔及參考值後再回報。');
       await markDownload('downloadStarted');
     }catch(e){flag('mvcResult','⚠ '+e.message);}
+    finally{busy=false;}
   };
   HFPlan.importer(E('emgPlan'),E('emgPlanState'),apply);
   const roomRequested=HFCloudState.roomOK(new URLSearchParams(location.search).get("room"));

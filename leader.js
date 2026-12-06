@@ -1,5 +1,12 @@
 'use strict';
 const A=HFAnalysis,M=HFModes,by=id=>document.getElementById(id);
+const quick=new URLSearchParams(location.search).get('quick')==='1';
+if(quick){
+  document.body.classList.add('quick-local');
+  for(const link of by('localRoleLinks').querySelectorAll('a[href^="capture.html"]')){
+    const url=new URL(link.href);url.searchParams.set('quick','1');link.href=url.href;
+  }
+}
 const form=by('planForm'), sections=[...form.querySelectorAll('fieldset[data-step]')];
 const draftKey='hf042:leader_draft', operatorLabels={AD:'前三角肌',UT:'上斜方肌'};
 const parameterLabels={mae:'平均絕對角度誤差（°）',rmse:'均方根角度誤差（°）',max:'單角最大差（°）',sampleMs:'靜態取樣（毫秒）',
@@ -40,6 +47,7 @@ function restoreDraft(){
   }catch{}
 }
 restoreDraft();
+if(quick&&!by('purpose').value)by('purpose').value='formal';
 function tasks(){return Object.keys(M.pilot).filter(id=>by('task_'+id).checked);}
 function refreshMode(){
   const mode=by('purpose').value;
@@ -105,11 +113,11 @@ function guard(i){
   return '';
 }
 function show(i){
-  stage=i;refreshMode();sections.forEach((e,n)=>e.hidden=n!==i);
-  by('leaderStep').textContent='步驟 '+(i+1)+'／7';
-  by('leaderBack').disabled=i===0;by('leaderNext').hidden=i===6;
+  stage=quick?6:i;refreshMode();sections.forEach((e,n)=>e.hidden=quick?false:n!==i);
+  by('leaderStep').textContent=quick?'選擇受測者與條件，確認設備及品質證據後，儲存設定並進入量測。':'步驟 '+(i+1)+'／7';
+  by('leaderBack').hidden=quick;by('leaderBack').disabled=i===0;by('leaderNext').hidden=quick||i===6;
   by('planMessage').textContent=guard(i)?'⚠ '+guard(i):'';
-  if(i===6)preview();
+  if(quick||i===6)preview();
   saveDraft();
 }
 function preview(){
@@ -126,11 +134,11 @@ let saving=false;
 let cloudUI={cloud:false,publishing:false};
 function refreshPublish(){
   by("export").textContent=saving?(cloudUI.cloud?"等候 Firebase 確認…":"正在建立設定…"):
-    cloudUI.cloud?"建立並發布至所有設備":"建立並下載設定";
+    cloudUI.cloud?"建立並發布至所有設備":quick?"保存本機設定並選擇設備":"建立並下載設定";
   by("export").disabled=saving||cloudUI.publishing;
   by("retry").hidden=cloudUI.cloud;
   by("retry").disabled=saving;
-  by("publishHelp").textContent=cloudUI.cloud?"發布後，各角色會自動套用設定。請在即時實驗控制中心查看版本及準備進度。":"本機模式用 JSON 交接試次設定，各裝置仍個別保存量測資料。";
+  by("publishHelp").textContent=quick?"此瀏覽器的工作頁會直接讀取已保存的設定。跨裝置可另下載 JSON。":cloudUI.cloud?"發布後，各角色會自動套用設定。請在即時實驗控制中心查看版本及準備進度。":"本機模式用 JSON 交接試次設定，各裝置仍個別保存量測資料。";
   by("localRoleLinks").hidden=cloudUI.cloud;
 }
 window.HFLeaderCloudUI=state=>{cloudUI=state;refreshPublish();};
@@ -142,6 +150,10 @@ async function savePlan(retake,{backup=false}={}){
     let p=makePlan();
     M.validate(p);
     if(!await HFEvidence.ready(p))throw Error('缺少本次設定的放行證據，或貼片、品質設定已改變。請重新核對證據。');
+    if(quick&&!backup){
+      const missing=sections.slice(0,6).map((_,i)=>guard(i)).find(Boolean);
+      if(missing)throw Error(missing);
+    }
     if(retake){HFPlan.record(p,'需重測','leader');p=M.nextAttempt(p,HFPlan.progress());attempt=p.attempt;}
     const profiles=JSON.parse(localStorage.getItem('hf042:protocols')||'{}');
     const k=p.measurement_mode+'/'+p.settings_id, former=profiles[k];
@@ -154,8 +166,10 @@ async function savePlan(retake,{backup=false}={}){
       HFPlan.savePlan(p);
       by('planMessage').textContent='✓ Firebase 已發布第 '+sent.rev+' 版。請等各裝置確認版本及準備就緒。';
     }else{
-      HFPlan.savePlan(p);HFPlan.download(M.key(p)+'_PLAN.json',p);
-      by('planMessage').textContent='✓ 已下載本機設定 JSON。';
+      HFPlan.savePlan(p);
+      if(!quick||backup)HFPlan.download(M.key(p)+'_PLAN.json',p);
+      by('planMessage').textContent=quick&&!backup?'✓ 本機設定已保存。請開啟下方的攝影或 EMG 工作頁。':'✓ 已下載本機設定 JSON。';
+      if(quick&&!backup)by('localRoleLinks').querySelector('a[href*="view=side"]').focus();
     }
     refreshMode();preview();saveDraft();progress();
   }catch(e){by('planMessage').textContent='⚠ '+(publish?'未完成雲端發布。':'')+e.message;}

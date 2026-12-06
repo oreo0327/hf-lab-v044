@@ -19,6 +19,7 @@ E('scan').onclick=async()=>{
     const inputs=[...E('batchFolder').files,...E('batchFiles').files,...(window.HFDropped??[])];
     if(!inputs.length)throw Error('請先選檔案或資料夾');
     const index=new Map(), bindings=[], emgs=[], refs=[], electrodes=[], qualities=[], baselines=[];
+    const mvcEvents=[...((await LabStorage.get(HFMVCBatch.ID+'project'))?.data?.events??[])];
     const group=p=>{
       const id=groupKey(p);
       if(!index.has(id))index.set(id,{id,key:A.identity(p),ctx:p,side:[],front:[]});
@@ -93,6 +94,8 @@ E('scan').onclick=async()=>{
           }else if(data.method==='maximum_of_3_selected_hold_500ms_processed_means'){
             if(mode==='mvc')refs.push({data,path});
             else scanIssues.push(issue('','MVC 缺少新版獨立量測標記或是模擬資料',path));
+          }else if(data.kind==='offline_mvc_archive'){
+            mvcEvents.push(...HFMVCBatch.referenceEvents(data));
           }else if(data.kind==='electrode_check'&&['formal','pilot'].includes(mode))electrodes.push({data,path});
           else if(data.kind==='signal_quality'&&['formal','pilot'].includes(mode))qualities.push({data,path});
           else if(data.kind==='condition_baseline'&&mode==='formal')baselines.push({data,path});
@@ -142,11 +145,22 @@ E('scan').onclick=async()=>{
         const options=refs.filter(related), ownRefs=[];
         for(const muscle of ['AD','UT']){
           const candidates=options.filter(r=>r.data.muscle===muscle);
-          if(candidates.length){
-            const ref=await choose(g,'MVC '+muscle,candidates,digestEntry);
-            await verifyMVCSource(ref,batchFiles,getHash);
+          if(!candidates.length)continue;
+          const channel=ctx.channels.indexOf(muscle)+1;
+          try{
+            const available=candidates.filter(r=>!HFMVCBatch.referenceHold(r.data,mvcEvents));
+            if(!available.length)throw Error('參考已撤銷或已有新版，請匯入目前有效的原始證據並重新分析');
+            const ref=await choose(g,'MVC '+muscle,available,digestEntry);
             ref.data={...ref.data,reference_id:ref.data.reference_id??'legacy-sha256:'+ref.content_digest};
+            await verifyMVCSource(ref,batchFiles,getHash);
             ownRefs.push(ref);
+          }catch(error){
+            scanIssues.push(issue(g.key,'MVC '+muscle+' · '+error.message,candidates.map(r=>r.path).join(' | ')));
+            ownRefs.push({data:{channel,muscle,quality_hold:error.message}});
+            for(const r of candidates){
+              const prefix=r.path.slice(0,r.path.lastIndexOf('/')+1);
+              for(const path of batchFiles.keys())if(path.startsWith(prefix))sourceIdentities.set(path,{ctx,role:'MVC_'+muscle,leaf:path.slice(prefix.length)});
+            }
           }
         }
         let baseline=null;
@@ -163,14 +177,14 @@ E('scan').onclick=async()=>{
           A.conditionBaseline(signal,p.start,p.end,ctx.limits);
           baseline={...record,data:{...p,source_id:'sha256:'+p.sha256},rawPath:dir+p.filename};
         }
-        const reserved=ownRefs.flatMap(x=>x.data.trials.map(r=>r.sha256));
+        const reserved=ownRefs.flatMap(x=>x.data.trials?.map(r=>r.sha256)??[]);
         if(new Set(reserved).size!==reserved.length||reserved.includes(emgHash))throw Error('MVC 重複使用同一原始錄製或與作業檔相同');
         sourceIdentities.set(emgSource.path,{ctx,role:'EMG',leaf:emgSource.name});
         sourceIdentities.set(binding.path,{ctx,role:'EMG',leaf:basename(binding.path)});
         const originalPrefix=emgSource.path.slice(0,-emgSource.name.length)+'原始檔名/';
         for(const path of batchFiles.keys())if(path.startsWith(originalPrefix))sourceIdentities.set(path,{ctx,role:'EMG',leaf:'原始檔名/'+basename(path)});
         for(const rec of [...ed,...qs])sourceIdentities.set(rec.path,{ctx,role:'品質',leaf:basename(rec.path)});
-        for(const r of ownRefs){
+        for(const r of ownRefs.filter(r=>r.path)){
           const prefix=r.path.slice(0,r.path.lastIndexOf('/')+1);
           for(const path of batchFiles.keys())if(path.startsWith(prefix))sourceIdentities.set(path,{ctx:r.data,role:'MVC_'+r.data.muscle,leaf:path.slice(prefix.length)});
         }
@@ -363,6 +377,7 @@ E('runBatch').onclick=async()=>{
     const keys=new Set(included.map(g=>g.key));
     const errors=scanIssues.filter(e=>!['trial','subject','condition'].includes(mode)||keys.has(e.key));
     const all=[],audit=[],reviews=[],out=[],progress=[],requiredSources=new Set();
+    const latestMVCEvents=(await LabStorage.get(HFMVCBatch.ID+'project'))?.data?.events??[];
     for(const g of included){
       const {key,context}=g;
       for(const r of [g.side,g.front,g.emgSource,g.binding,...g.refs,g.electrode,...g.qualities,g.baseline].filter(Boolean))requiredSources.add(r.path);
@@ -371,7 +386,10 @@ E('runBatch').onclick=async()=>{
         const d=g.read();
         const p=A.limits(g.side.meta.config.quality_limits);
         const batch={...g,...d,emgName:g.emgSource.name,emgBinding:g.binding.data,sourceVerified:d.review?.sourceVerified===true,conditionBaseline:g.baseline?.data,
-          mvc:g.refs.map(x=>x.data),electrode:g.electrode?.data,signalQuality:g.qualities.map(x=>x.data)};
+          mvc:g.refs.map(x=>{
+            const data=x.data, hold=data.quality_hold??HFMVCBatch.referenceHold(data,latestMVCEvents);
+            return hold?{channel:data.channel,muscle:data.muscle,quality_hold:hold}:data;
+          }),electrode:g.electrode?.data,signalQuality:g.qualities.map(x=>x.data)};
         let before=[];
         try{before=A.batchTrial({...batch,correction:null});}catch(e){if(!d.correction)throw e;}
         const rows=d.correction?A.batchTrial(batch):before;
@@ -445,7 +463,7 @@ E('runBatch').onclick=async()=>{
     csv('all_attempts',lastAttempts,lastAttempts.length?Array.from(new Set(lastAttempts.flatMap(Object.keys))):[...fallback,'formal_eligible','selected']);
     json('selection_history',decisions);
     json('source_selections',sourceChoices);
-    json('analysis_versions',{application_version:'0.4.5',schema_version:'hf-lab-research-1',sop_version:'hf-lab-sop-01',analysis_version:'hf-lab-cycle-2',statistical_version:'hf-lab-r-1'});
+    json('analysis_versions',{application_version:'0.4.6.1',schema_version:'hf-lab-research-1',sop_version:'hf-lab-sop-01',analysis_version:'hf-lab-cycle-2',statistical_version:'hf-lab-r-1'});
     for(const t of trials){const g=included.find(x=>x.id===t.trial_id);const p=g?.context;
       if(p?.measurement_id&&window.HFCloud?.enabled())window.HFCloud.report('passed',{room:p.cloud_room,id:p.measurement_id,rev:p.cloud_revision,hash:p.cloud_hash}).catch(()=>{});}
     csv('planned_trials',planned);csv('missing_trials',planned.filter(x=>/missing|incomplete/.test(x.status)),Object.keys(planned[0]));
@@ -456,7 +474,7 @@ E('runBatch').onclick=async()=>{
     const chunks=A.splitArchive(out,+E('zipChunk').value*1024**2);E('zipEstimate').textContent='預估 '+(combinedBytes/1024**2).toFixed(1)+' MB，共 '+chunks.length+' 包。';
     let storageFailed=false;
     try{await LabStorage.save({id:'formal/Analysis/'+new Date().toISOString(),name,files:out,meta:{version:'0.4.2',measurement_mode:'formal',reference_ids:[...new Set(all.flatMap(r=>[r.AD_reference_id,r.UT_reference_id]).filter(Boolean))],
-      study_id:included[0]?.context?.study_id??'hf-lab',evidence_summary:{eligible:trials.map(A.plannedKey),reviewed:[...new Set(all.filter(r=>!!r.reviewed_utc).map(A.plannedKey))]}}});HFPlan.importProgress(progress);}
+      study_id:included[0]?.context?.study_id??'hf-lab',mvc_quality_policy:A.mvcQualityPolicy.version,evidence_summary:{eligible:trials.map(A.plannedKey),reviewed:[...new Set(all.filter(r=>!!r.reviewed_utc).map(A.plannedKey))]}}});HFPlan.importProgress(progress);}
     catch{storageFailed=true;}
     E('zipParts').replaceChildren();
     for(const [i,files] of chunks.entries()){
@@ -479,5 +497,5 @@ function angleCandidates(points,marks){
 
 async function verifyMVCSource(entry,files,getHash){
   const dir=entry.path.slice(0,entry.path.lastIndexOf('/')+1);
-  return A.verifyMVCReference(entry.data,t=>files.get(dir+'MVIC'+t.trial+'/'+t.source),getHash);
+  return A.verifyMVCReference(entry.data,(t,kind)=>files.get(dir+(kind==='baseline'?'Baseline/'+t.baseline_evidence.sha256+'.txt':'MVIC'+t.trial+'/'+t.source)),getHash);
 }

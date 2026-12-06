@@ -7,7 +7,8 @@
   const zonesPanel=document.createElement('section'), reviewPanel=document.createElement('section');
   const headings=['實驗資料確認','相機架設','角度校驗','區域設定','同步及正式錄製','品質確認','資料下載'];
   const steps=[setup,camera,validation,zonesPanel,original,reviewPanel,archive];
-  const view=new URLSearchParams(location.search).get('view')==='front'?'front':'side';
+  const params=new URLSearchParams(location.search),view=params.get('view')==='front'?'front':'side';
+  const quick=params.get('quick')==='1'&&!HFCloudState.roomOK(params.get('room'));
   
   const plans=document.createElement('div');
   plans.innerHTML='<details data-cloud-json open><summary>匯入本機 JSON 設定</summary><label class="plan-select">開啟負責人提供的實驗設定<input id="capturePlan" type="file" accept=".json"></label></details><p id="capturePlanState" role="status">尚未載入設定</p>';
@@ -17,19 +18,24 @@
   $('session04').closest('label').hidden=true;
   setup.querySelector('.filepreview').querySelector('small').textContent='本次影片與肌電的檔名';
   camera.prepend($('load').parentElement,$('modelStatus'));
-  const zoneBar=select('.zonebar');
+  const zoneBar=select('.zonebar'), viewCal=$('viewCal');
   zonesPanel.append(zoneBar.previousElementSibling,zoneBar,$('clearZones').parentElement,$('calStatus'));
   // The baseline button is needed before angular sampling. Keep it by the camera.
   const framing=document.createElement('button');framing.type='button';framing.className='secondary';framing.textContent='顯示相機定位框';framing.setAttribute('aria-pressed','false');
   framing.onclick=()=>{
     const shown=cameraBox.classList.toggle('studio-framing');framing.textContent=shown?'關閉相機定位框':'顯示相機定位框';framing.setAttribute('aria-pressed',String(shown));
   };
-  camera.append($('viewCal'),framing);camera.querySelector('.sectionhead')?.querySelector('#ready')?.setAttribute('hidden','');
+  camera.append(viewCal,framing);camera.querySelector('.sectionhead')?.querySelector('#ready')?.setAttribute('hidden','');
   original.append(metrics,qualityGrid);
   const controlsBar=document.createElement('nav');controlsBar.className='wizard-nav';controlsBar.setAttribute('aria-label','量測步驟');
   controlsBar.innerHTML='<p id="stepProgress" aria-live="polite"></p><h2 id="stepTitle"></h2><p id="stepHelp"></p><p id="stepGate" role="status"></p><div class="buttons"><button id="previousStep" class="secondary">上一步</button><button id="nextStep">下一步</button></div>';
   main.querySelector('.guide').hidden=true;
+  const baseline=document.createElement('label');baseline.className='check';
+  baseline.innerHTML='<input type="checkbox" id="quickBaseline"> 已與 EMG 操作者確認本條件的 10 秒靜坐基線已保存。';
+  $('start').parentElement.before(baseline);baseline.hidden=true;
+  baseline.onchange=controls;
   main.prepend(controlsBar);
+  controlsBar.append($('status'));
   original.after(reviewPanel);
   validation.after(zonesPanel);
   const review=document.createElement('div');
@@ -59,6 +65,11 @@
   };
   $('syncHelp').innerHTML='<strong>依同一口令做三個共同事件</strong><p>FlexVolt 和兩支手機都開始錄製後，做前同步事件。停頓後做一次可辨識的獨立事件並按標記，回到起點後啟用取放。兩次取放結束，再做後同步事件。</p><p>先確認同一動作在兩支影片和肌電上都容易辨識。按鈕只提供附近位置，整理人員仍須看片和波形。</p>';
   let step=0, plan=null,reportId=null,releaseOK=false;
+  let autoPending=false;
+  const baselineKey=p=>[p.subject,p.session,p.date,p.condition].join('/');
+  const checkedBaselines=new Set();
+  const nameForRun=r=>filename(r)+'.zip';
+  const fileState=(r,s)=>r?.plan&&HFPlan.fileRecords(r.plan).some(f=>f.slot===view&&f.file===nameForRun(r)&&f.status===s);
   const resumeKey=()=>plan?'hf042:capture:'+HFModes.unique(plan)+'/'+view:null;
   const names=document.createElement('div');setup.append(names);const historyJump=document.createElement('button');historyJump.type='button';historyJump.className='secondary';historyJump.textContent='恢復或下載已保存的量測';setup.append(historyJump);historyJump.onclick=()=>show(6);
   const calDownload=document.createElement('button');calDownload.type='button';calDownload.textContent='保存校驗紀錄';validation.append(calDownload);
@@ -72,7 +83,11 @@
     const cleared=await HFEvidence.ready(p);if(p.measurement_mode==='formal'&&(!cleared||p.version!=='0.4.3'))throw Error('正式量測需使用新版設定與符合本貼片的放行證據。');
     if(!fromCloud&&window.HFCloud?.enabled())throw Error('此工作頁已由房間提供設定。');
     const old=plan;
+    await HFPlan.hydrateFiles(p);
     plan=p;releaseOK=cleared;
+    baseline.hidden=!quick||p.measurement_mode!=='formal';
+    nextTrial.hidden=!quick||p.measurement_mode!=='formal';
+    $('quickBaseline').checked=checkedBaselines.has(baselineKey(p));
     for(const [key,value] of Object.entries({subject:p.subject,hand:A.arm(p.subject),view,height:p.height??'',tilt:p.tilt??'',
       trial:p.trial??'',attempt:p.attempt,session04:p.session,mode:view==='side'?'auto':'manual',autoStop:'no',saveVideo:'yes',...p.capture})) $(key).value=value;
     const needsReset=!old||old.subject!==p.subject||old.session!==p.session||old.settings_id!==p.settings_id||
@@ -105,22 +120,30 @@
   }
   function refresh(){
     const error=gate(), active=!!run||stopping||window.HFCapture04.active();
-    if(step===0)$('stepHelp').textContent=window.HFCloud?.enabled()?'核對房間自動帶入的受測者、條件、試次及檔名，並在即時實驗控制中心確認版本。':details[0].join('。');
+    if(step===0)$('stepHelp').textContent=quick?'核對本機受測者與試次。換受測者或設備時返回實驗設定。':window.HFCloud?.enabled()?'核對房間自動帶入的受測者、條件、試次及檔名，並在即時實驗控制中心確認版本。':details[0].join('。');
     $('previousStep').disabled=step===0||active;
     $('nextStep').hidden=step===steps.length-1||step===2&&['cal_side','cal_front'].includes(plan?.task);
     $('nextStep').disabled=!!error||active;
+    $('nextStep').textContent=quick?({0:'確認設定並準備設備',1:'前往角度校驗',2:'前往區域設定',3:'前往錄製',4:'查看品質結果',5:'核對品質並前往下載'}[step]??'下一步'):'下一步';
+    if(quick&&!active&&!error&&[1,2,3].includes(step)&&!autoPending){
+      autoPending=true;const at=step;
+      queueMicrotask(()=>{autoPending=false;if(step===at&&!gate()&&!run&&!stopping)show(at+1);});
+    }
+    confirmDownload.disabled=!last?.plan||!fileState(last,'downloadStarted');
+    nextTrial.disabled=!last?.plan||!$('reviewAck').checked||!(last.saved||fileState(last,'downloadConfirmed'));
     $('stepGate').textContent=error?'⚠ '+error:step===6?'✓ 請核對下載完成':'✓ 本步驟已就緒';
     independent.disabled=run?.syncStage!=='await_arm'||run.validationMarked||stopping;
-    if(last?.meta && reportId!==last.id){
+    if(last?.meta&&!stopping){
+      const first=reportId!==last.id;
       reportId=last.id;
-      $('reviewAck').checked=false;
+      if(first)$('reviewAck').checked=false;
       $('reviewSummary').textContent=(last.meta.review_required?'⚠ 需複核':'✓ 手機端檢查完成')+' · 完成 '+last.meta.complete_cycles+' / 2 次取放 · '+(last.saved?'已寫入瀏覽器':'尚未寫入瀏覽器，請立即下載');
       $('reviewTiming').textContent=(last.meta.frame_quality||[]).map(q=>'第 '+q.cycle+' 次 · 有效 '+q.valid_pct.toFixed(0)+'% · 時間覆蓋 '+q.time_coverage_pct.toFixed(0)+'% · 最大間隔 '+q.max_gap_ms.toFixed(0)+' ms · 推論 '+q.inferred_fps.toFixed(1)+' 張／秒').join('｜');
-      if(plan) try{HFPlan.record(plan,last.meta.review_required?'需複核':'缺少其他設備資料',view);}catch{}
+      if(first&&last.plan) try{HFPlan.record(last.plan,last.meta.review_required?'需複核':'缺少其他設備資料',view);}catch{}
     }
   }
   const show=index=>{
-    step=index;if(resumeKey())localStorage.setItem(resumeKey(),JSON.stringify({step,date:new Date().toISOString()}));
+    step=index;if(resumeKey())try{localStorage.setItem(resumeKey(),JSON.stringify({step,date:new Date().toISOString()}));}catch{}
     steps.forEach((p,i)=>p.hidden=i!==step);
     if(plan&&[ 'cal_side','cal_front' ].includes(plan.task)&&step===2){$('nextStep').hidden=true;}
     if(step>=1 && step<=4) steps[step].prepend(cameraBox);
@@ -153,10 +176,32 @@
     if(HFPlan.progress().some(p=>p.key===plannedKey&&p.measurement_mode===plan.measurement_mode&&p.session===plan.session&&p.date===plan.date&&p.view===view&&p.state!=='量測中')){
       status('⚠ 此編號已有記錄。請改用新重測編號。');return;
     }
+    if(quick&&plan?.measurement_mode==='formal'&&!$('quickBaseline').checked){status('請先確認本條件的靜坐基線已保存。');$('quickBaseline').focus();return;}
+    if(quick&&plan?.measurement_mode==='formal')checkedBaselines.add(baselineKey(plan));
     previousStart();
-    if(run){try{HFPlan.record(plan,'量測中',view);}catch{}}
+    if(run){
+      if(quick&&plan.measurement_mode==='formal')run.quickBaselineConfirmed=$('quickBaseline').checked;
+      try{HFPlan.record(plan,'量測中',view);}catch{}
+    }
+  };
+  const confirmDownload=document.createElement('button');confirmDownload.type='button';confirmDownload.textContent='確認 ZIP 已取得';
+  const nextTrial=document.createElement('button');nextTrial.type='button';nextTrial.textContent='下一試次';nextTrial.hidden=!quick;
+  $('zipExport').parentElement.append(confirmDownload,nextTrial);
+  confirmDownload.onclick=()=>{
+    if(!last?.plan||!fileState(last,'downloadStarted'))return;
+    HFPlan.noteFile(last.plan,view,nameForRun(last),'downloadConfirmed');
+    last.recovered=true;refresh();status('已記錄人工確認取得。');
+  };
+  nextTrial.onclick=async()=>{
+    if(!quick||plan?.measurement_mode!=='formal'||!last?.plan||!$('reviewAck').checked||!(last.saved||fileState(last,'downloadConfirmed')))return;
+    try{
+      const next=HFCloudState.advancePlan(plan);
+      if(!await HFEvidence.ready(next))throw Error('下一試次需重新核對放行證據。');
+      HFPlan.savePlan(next);await apply(next);last=null;show(0);
+    }catch(e){$('result').textContent=e.message;}
   };
   window.HFWizard={update:refresh,plan:()=>plan,released:()=>releaseOK,
+    recordingSaved:()=>{if(quick&&step===4&&last?.files)show(5);},
     applyCloud:p=>apply(p,true),controls,captureBusy:()=>!!run||stopping||window.HFCapture04.active(),refreshNames:renderNames,cloudReady:()=>!session?'請載入模型':!stream?'請開啟相機':!viewRef?'請先確認基準視角':['cal_side','cal_front'].includes(plan?.task)?'':readyError(),downloaded:(name,recordedPlan)=>{if(recordedPlan){HFPlan.noteFile(recordedPlan,view,name,'downloadStarted');renderNames();}},cue:cycle=>{
     if(plan?.measurement_mode!=='formal'&&$('soundCue').checked&&'speechSynthesis' in window){
       const msg=new SpeechSynthesisUtterance('第 '+cycle+' 次取放完成');msg.lang='zh-TW';speechSynthesis.speak(msg);
