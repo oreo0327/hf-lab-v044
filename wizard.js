@@ -72,6 +72,12 @@
   const fileState=(r,s)=>r?.plan&&HFPlan.fileRecords(r.plan).some(f=>f.slot===view&&f.file===nameForRun(r)&&f.status===s);
   const resumeKey=()=>plan?'hf042:capture:'+HFModes.unique(plan)+'/'+view:null;
   const names=document.createElement('div');setup.append(names);const historyJump=document.createElement('button');historyJump.type='button';historyJump.className='secondary';historyJump.textContent='恢復或下載已保存的量測';setup.append(historyJump);historyJump.onclick=()=>show(6);
+  const skipCal=document.createElement('button');skipCal.type='button';skipCal.className='secondary';skipCal.textContent='跳過三角度校驗，繼續拍攝';validation.prepend(skipCal);
+  skipCal.onclick=()=>{
+    if(!confirm('略過 0°、45°、90° 校驗？仍會保存影片、角度與時間戳，但此次角度未驗證，不能直接納入正式分析。'))return;
+    if(!HFCapture04.skip()){status('⚠ 先確認相機、基準視角及實驗設定；團隊同步或專用校驗任務不可跳過。');return;}
+    show(3);
+  };
   const calDownload=document.createElement('button');calDownload.type='button';calDownload.textContent='保存校驗紀錄';validation.append(calDownload);
   function renderNames(){HFNaming.render(names,plan,plan?HFPlan.acquired(plan):new Set());}
   calDownload.onclick=async()=>{try{const result=HFCapture04.snapshot();if(!result||!plan)throw Error('先完成三個姿勢及角度校驗。');const name=HFModes.names(plan).calibration??HFModes.names(plan)['cal_'+view]??HFModes.key(plan)+'_CAL_'+view.toUpperCase()+'.json';const data={version:'0.4.2',measurement_mode:plan.measurement_mode,session:plan.session,config:plan,view,calibration:result,recorded_utc:new Date().toISOString()};await LabStorage.save({id:HFModes.unique(plan)+'/cal_'+view,name,files:[{name,data:JSON.stringify(data)}],meta:data});const slot=HFModes.names(plan).calibration?'calibration':'cal_'+view;HFPlan.noteFile(plan,slot,name,'localSaved');HFPlan.download(name,data);HFPlan.noteFile(plan,slot,name,'downloadStarted');HFPlan.record(plan,result.pass?'已取得':'需複核','cal_'+view,name);if(plan.measurement_id&&['cal_side','cal_front'].includes(plan.task)){const snapshot=window.HFCloud?.context();if(snapshot)window.HFCloud.report('ended',snapshot).then(()=>window.HFCloud.report('saved',snapshot)).catch(()=>{});}renderNames();status('✓ 已保存校驗原始紀錄。');}catch(e){status('⚠ '+e.message);$('validation04').textContent='⚠ '+e.message;}};
@@ -101,7 +107,7 @@
   const details=[
     ['選取本次設定檔，核對人員與料盒','同一份設定可讓兩台手機與肌電使用同一試次。核對貼片紀錄與料盒，資料不同時請負責人重發。'],
     ['固定手機，載入模型，開啟後置相機','開啟定位框檢查肩、肘、髖與手腕是否持續入鏡。側面垂直操作平面，正面朝向受測者。定位框只協助架設，仍要量角器校驗。若權限被拒，從瀏覽器設定重新允許相機。'],
-    ['量角器讀值與三個靜止姿勢','每個姿勢按取樣後先等倒數，保持至少兩秒。若骨架跳動或角度誤差過大，先改善光線、視角或遮擋。'],
+    ['量角器讀值與三個靜止姿勢','本機錄製可選擇跳過三角度校驗；未校驗資料僅供前測、探索與複核。若進行校驗，每個姿勢按取樣後先等倒數，保持至少兩秒。'],
     ['設定手腕起點、取料和放料區','側面依序按位置，再點相機畫面。三區不可重疊。正面可依口令人工標記兩次取放，分析時使用側面時間。'],
     ['跟口令標記前同步、獨立事件及後同步','錄影期間保持這頁在前景。背景切換、相機中斷或畫面停滯都應檢查並保留原始試次。'],
     ['核對取放數與品質警示','異常時先保留本次檔案。若需要重測，由負責人統一發送新的重測設定給所有人。'],
@@ -121,6 +127,7 @@
   function refresh(){
     const error=gate(), active=!!run||stopping||window.HFCapture04.active();
     if(step===0)$('stepHelp').textContent=quick?'核對本機受測者與試次。換受測者或設備時返回實驗設定。':window.HFCloud?.enabled()?'核對房間自動帶入的受測者、條件、試次及檔名，並在即時實驗控制中心確認版本。':details[0].join('。');
+    skipCal.hidden=!HFCapture04.skipAllowed();skipCal.disabled=active||!stream||!viewRef||!validPreview();
     $('previousStep').disabled=step===0||active;
     $('nextStep').hidden=step===steps.length-1||step===2&&['cal_side','cal_front'].includes(plan?.task);
     $('nextStep').disabled=!!error||active;
@@ -131,7 +138,7 @@
     }
     confirmDownload.disabled=!last?.plan||!fileState(last,'downloadStarted');
     nextTrial.disabled=!last?.plan||!$('reviewAck').checked||!(last.saved||fileState(last,'downloadConfirmed'));
-    $('stepGate').textContent=error?'⚠ '+error:step===6?'✓ 請核對下載完成':'✓ 本步驟已就緒';
+    $('stepGate').textContent=error?'⚠ '+error:step>=2&&step<=4&&HFCapture04.skipped()?'⚠ 未校驗錄製：原始資料可保存，正式分析不放行':step===6?'✓ 請核對下載完成':'✓ 本步驟已就緒';
     independent.disabled=run?.syncStage!=='await_arm'||run.validationMarked||stopping;
     if(last?.meta&&!stopping){
       const first=reportId!==last.id;

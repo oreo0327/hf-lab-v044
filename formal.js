@@ -240,6 +240,8 @@
       else if (t.signalQuality.some(q=>q.pass===false||q.pass===undefined&&q.channels?.some(ch=>ch.flags?.length))) flags.push('signal_quality_review');
       if(cfg.sop_version==='hf-lab-sop-01'&&!t.conditionBaseline?.confirmed)flags.push('condition_baseline_missing');
       if (t.side.meta.review_required || t.front.meta.review_required) flags.push('source_review');
+      const angleSkipped=[t.side,t.front].some(v=>v.meta.angle_validation?.status==='skipped'||v.meta.angle_validation_status==='skipped');
+      if (angleSkipped) flags.push('angle_validation_skipped');
       if (!t.side.meta.angle_validation?.pass || !t.front.meta.angle_validation?.pass) flags.push('angle_validation_missing_or_failed');
       const signal = iv.coverage_pct >= p.emgPct && !timing.severe ? iv.processed : [null,null];
       const pct = [1,2].map(ch=>A.formalMVCPercent(signal[ch-1],mvc[ch-1],c,e.signature,ch));
@@ -254,7 +256,7 @@
         duration_s:(b-a)/1000,side_mean_deg:A.mean(sa),side_peak_deg:sa.length?Math.max(...sa):null,
         front_mean_deg:A.mean(fr),front_peak_deg:fr.length?Math.max(...fr):null,
         emg_coverage_pct:iv.coverage_pct, required_emg_coverage_pct:p.emgPct,required_emg_gap_ms:p.emgMaxGap??20,emg_samples:iv.n, emg_max_gap_ms:timing.max_gap_ms,
-        emg_interval_anomalies:timing.anomalies, emg_anchor_anomalies:timing.anchor_anomalies, severe_quality:timing.severe||!sm.pass||!fm.pass||sq.flags.length>0||fq.flags.length>0,
+        emg_interval_anomalies:timing.anomalies, emg_anchor_anomalies:timing.anchor_anomalies, severe_quality:angleSkipped||timing.severe||!sm.pass||!fm.pass||sq.flags.length>0||fq.flags.length>0,
         source_emg:t.emgName,source_verified:t.sourceVerified===true,condition_baseline_source_id:t.conditionBaseline?.source_id??null,
         side_sync_residual_ms:sm.residual,front_sync_residual_ms:fm.residual,sync_pass:sm.pass&&fm.pass,
         side_sync_drift_ppm:sm.drift_ppm,front_sync_drift_ppm:fm.drift_ppm,
