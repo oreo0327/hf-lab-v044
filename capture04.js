@@ -2,7 +2,7 @@
 (function () {
   const panel=$('angle04'), info=$('validation04');
   const samples=new Map();
-  let active=null, stored=null, basis=null, skipped=null;
+  let active=null, stored=null, basis=null;
   const settings=()=>HFAnalysis.limits((window.HFWizard?.plan()??window.HFPlan?.current())?.limits);
   const context=()=>JSON.stringify({subject:$('subject').value,hand:$('hand').value,view:$('view').value,
     session:$('session04').value.trim(),model:modelHash,camera:viewRef,settings:settings(),generation});
@@ -14,7 +14,7 @@
       '<button type="button" data-angle="'+angle+'">開始穩定取樣</button><p id="sample'+angle+'" aria-live="polite">待取樣</p></fieldset>';
   }).join('');
   function clear(reset=true) {
-    stored=null; skipped=null;
+    stored=null;
     if (reset) {
       if (active) clearInterval(active.timer);
       active=null; samples.clear(); basis=null;
@@ -39,7 +39,7 @@
     const current=context();
     if (basis!==current) { clear(); basis=current; }
     samples.delete(angle);
-    stored=null; skipped=null;
+    stored=null;
     const start=performance.now()+3000, p=settings(), end=start+p.sampleMs;
     const sample={angle,start,end,rows:[]};
     active=sample;
@@ -71,30 +71,16 @@
         return {target,actual:$('actual'+target).value,measured:sample.mean,sample};
       });
       const p=settings(), result=HFAnalysis.calibration(data,{mae:p.mae,rmse:p.rmse,max:p.max});
-      stored={basis,result}; skipped=null;
+      stored={basis,result};
       info.textContent=(result.pass?'✓ 通過':'⚠ 未通過')+' · 平均絕對角度誤差 '+result.mae.toFixed(1)+'° · RMSE '+result.rmse.toFixed(1)+'° · 最大差 '+result.max.toFixed(1)+'°'+
         (result.pass?'':'。檢查拍攝平面、肩肘髖骨架與量角器讀值後，重測差異較大的姿勢。');
-    } catch(e) { stored=null; skipped=null; info.textContent='⚠ '+e.message; }
+    } catch(e) { stored=null; info.textContent='⚠ '+e.message; }
     controls();
   };
   $('clear04').onclick=()=>clear();
   panel.querySelectorAll('input').forEach(x=>x.addEventListener('input',()=>clear(false)));
-  const skipAllowed=()=>{
-    const p=window.HFWizard?.plan();
-    return !!p && !['cal_side','cal_front'].includes(p.task) && !window.HFCloud?.enabled() && !p.measurement_id && !new URLSearchParams(location.search).has('room');
-  };
-  const skipCurrent=()=>skipAllowed()&&skipped?.basis===context();
   window.HFCapture04={
-    skipAllowed, skipped:()=>!!skipCurrent(),
-    skip:()=>{
-      if(run||stopping||active||!skipAllowed()||!stream||!viewRef||!validPreview())return false;
-      if(!HFAnalysis.sessionOK($('session04').value.trim()))return false;
-      skipped={basis:context(),at:new Date().toISOString()};
-      info.textContent='⚠ 已跳過三角度校驗；可錄製原始資料，角度未驗證，不得直接納入正式分析。';
-      controls();return true;
-    },
-    error:c=>!HFAnalysis.sessionOK(c.session)?'請填本次貼片紀錄':stored?.result.pass&&stored.basis===context()||skipCurrent()?'':'請完成三角度校驗，或選擇未校驗錄製',
-    recordingSnapshot:()=>stored?.result.pass&&stored.basis===context()?{...stored.result,context:JSON.parse(stored.basis)}:skipCurrent()?{pass:false,status:'skipped',reason:'operator_skipped_angle_validation',skipped_utc:skipped.at,context:JSON.parse(skipped.basis)}:null,
+    error:c=>!HFAnalysis.sessionOK(c.session)?'請填本次貼片紀錄':!stored?.result.pass||stored.basis!==context()?'請完成並通過三角度校驗':'',
     snapshot:()=>stored?.basis===context()?{...stored.result,context:JSON.parse(stored.basis)}:null,
     lock:recording=>panel.querySelectorAll('input,button').forEach(x=>x.disabled=recording||!!active),
     observe:(time,result,blocking)=>{if(active && time>=active.start && time<active.end)
