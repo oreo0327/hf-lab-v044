@@ -3,7 +3,7 @@
   if(typeof module!=='undefined')module.exports=factory(require('./core.js'),require('./auto.js'),require('./analysis.js'),require('./quality043.js')(require('./analysis.js')).mvcClipping);
   else root.HFLite=factory(root.PoseCore,root.LabAuto,root.HFAnalysis,root.HFAnalysis.mvcClipping);
 })(globalThis,(Pose,Auto,A,mvcClipping)=>{
-  const version='v0.4.7.2',method='hf-lab-sop-01', protocol='hf-lite-shrug-1';
+  const version='v0.4.7.3',method='hf-lab-sop-01', protocol='hf-lite-shrug-1';
   const people=['P1','P2','P3','P4','P5','P6'];
   const heights=[75.5,75.5,86,86,96.8,96.8];
   const conditions=heights.map((height,i)=>({id:'C'+(i+1),height,tilt:i%2*30}));

@@ -18,7 +18,7 @@
   let p,assignments=read('hf047:assignments',{}),profiles=read('hf047:profiles',{}),zones=read('hf047:zones',{});
   let stream,engine,loading=false,opening=false,active,starting=false,stopping=false,last,pending,lastPose=null;
   let roster=[],timer=null,cameraVersion=0,cal=null,calSamples=[],zoneMode,previewTrack=new F.Tracker(),lastFrame=0,lastMedia=null,rates=[],nextPose=0,wake;
-  let pickedEMG=null,readSerial=0;
+  let pickedEMG=null,readSerial=0, lastCallback=0, lastResult=null, poseErrors=0;
   const status=(s,k)=>say('captureStatus',s,k);
   const busy=()=>!!active||starting||stopping;
   const atRisk=()=>last&&!last.saved&&!last.confirmed;
@@ -51,6 +51,7 @@
     for(const id of edit)$(id).disabled=lock;
     $('start').disabled=lock||!F.valid(p)||!emg&&!visibleCamera()||existing();
     $('stop').disabled=!active||stopping;
+    $('previewStop').disabled=!active||stopping;$('previewStop').hidden=emg||!active;$('retryModel').disabled=loading||!!engine||emg||!stream;
     $('next').disabled=lock||!existing()&&!last?.confirmed;
     $('retake').disabled=lock;$('camera').disabled=opening||busy()||visibleCamera();$('reopen').disabled=opening||busy()||!stream;
     $('loadHistory').disabled=lock||!$('history').value;$('copy').disabled=!F.valid(p);$('signal').disabled=!$('emgInput').files[0];
@@ -111,10 +112,10 @@
     try{wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>{wake=null;});}catch{}
   }
   async function loadModel(hardware=true){
-    if(loading||engine)return;loading=true;say('model','正在載入 YOLO11n-pose…');
+    if(loading||engine)return;loading=true;controls();say('model','正在載入 YOLO11n-pose…');
     try{engine=await HFLitePose.create(hardware);say('model','YOLO 就緒 · '+engine.backend.toUpperCase()+(engine.failures.length?' · 硬體後端失敗已改用 CPU':''),'good');}
     catch(e){say('model','YOLO 暫不可用，仍可錄影。'+e.message,'warn');}
-    finally{loading=false;}
+    finally{loading=false;controls();}
   }
   async function openCamera(){
     if(busy()||opening)return;opening=true;controls();let opened;
@@ -127,10 +128,10 @@
       live.addEventListener('ended',()=>{if(stream===opened)interrupted('camera_ended');});
       live.addEventListener('mute',()=>{if(stream===opened)interrupted('camera_muted');});
       live.addEventListener('unmute',()=>{if(stream===opened)status('畫面訊號已恢復，請核對預覽。');});
-      cameraVersion++;presets();lastMedia=null;lastFrame=performance.now();$('cameraIndicator').textContent='相機已連線';
+      cameraVersion++;presets();lastMedia=null;lastFrame=performance.now();lastCallback=lastFrame;lastPose=null;lastResult=null;rates=[];nextPose=0;poseErrors=0;previewTrack=new F.Tracker();cx.clearRect(0,0,canvas.width,canvas.height);$('cameraIndicator').textContent='相機已連線';
       const schedule=()=>{
         if(stream!==opened)return;
-        const callback=(now,meta={})=>{if(stream===opened){schedule();frame(now,meta,opened);}};
+        const callback=(now,meta={})=>{if(stream===opened){lastCallback=performance.now();schedule();frame(now,meta,opened);}};
         if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(callback);else requestAnimationFrame(callback);
       };
       schedule();stayAwake();loadModel();
@@ -138,35 +139,42 @@
     finally{opening=false;controls();}
   }
   $('camera').onclick=$('reopen').onclick=openCamera;
+  $('retryModel').onclick=()=>{if(!engine&&!loading){poseErrors=0;loadModel();}};
   function interrupted(reason){
     $('cameraIndicator').textContent='⚠ 相機中斷';$('angle').textContent='—';status('相機影格中斷，請重新啟用。已取得部分會嘗試保存。','warn');
     if(active&&!stopping){active.flags.add(reason);stop(reason);}
   }
-  function draw(result,w,h){
+  function draw(result,w,h,previewPerson=null){
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
     cx.clearRect(0,0,w,h);
     const z=F.effectiveZones(zones[station()],w,h);
     if(z)for(const a of Object.values(z)){cx.strokeStyle='#CAD6E2';cx.lineWidth=3;cx.beginPath();cx.arc(a.x,a.y,a.r,0,2*Math.PI);cx.stroke();}
-    if(!result.person)return;
-    const pts=result.person.kpts;cx.strokeStyle='#C7D6CE';cx.lineWidth=Math.max(2,w/250);
+    const person=result.person??previewPerson;if(!person)return;
+    const pts=person.kpts;cx.strokeStyle=result.quality==='valid'?'#9EF4CE':'#FFD49B';cx.lineWidth=Math.max(3,w/200);cx.lineCap='round';
     for(const [a,b] of [[5,6],[5,7],[7,9],[6,8],[8,10],[5,11],[6,12],[11,12]]){
-      if(pts[a].c<.5||pts[b].c<.5)continue;
+      if(!pts[a]||!pts[b]||pts[a].c<.5||pts[b].c<.5||![pts[a].x,pts[a].y,pts[b].x,pts[b].y].every(Number.isFinite))continue;
       cx.beginPath();cx.moveTo(pts[a].x,pts[a].y);cx.lineTo(pts[b].x,pts[b].y);cx.stroke();
     }
+    for(const k of [5,6,7,8,9,10,11,12]){const q=pts[k];if(!q||q.c<.5||![q.x,q.y].every(Number.isFinite))continue;cx.beginPath();cx.arc(q.x,q.y,Math.max(3,w/180),0,2*Math.PI);cx.fillStyle=cx.strokeStyle;cx.fill();}
   }
   function frame(now,meta,original){
     if(video.readyState<2||!video.videoWidth)return;
-    const time=meta.mediaTime??video.currentTime;if(time===lastMedia)return;lastMedia=time;lastFrame=now;
+    const time=meta.mediaTime??video.currentTime;if(!Number.isFinite(time)||(lastMedia!==null&&time<=lastMedia))return;lastMedia=time;lastFrame=now;
     const job=active,w=video.videoWidth,h=video.videoHeight;
     if(job&&(w!==job.width||h!==job.height))job.flags.add('camera_dimensions_changed');
+    if(job&&meta.mediaTime==null)job.flags.add('frame_callback_fallback');
     if(!engine||pending||now<nextPose||stopping||document.hidden)return;
     const begin=performance.now(),t=meta.captureTime??meta.presentationTime??now,rt=engine,cfg=job?.p??p,tracker=job?.tracker??previewTrack;
     pending=(async()=>{
       try{
         const found=await rt.infer(video), elapsed=performance.now()-begin, r=tracker.detect(found,F.hand(cfg.subject),w,h,t);
         if(stream===original){
-          lastPose=performance.now();draw(r,w,h);
+          lastPose=performance.now();poseErrors=0;lastResult={r,t,elapsed};
+          // Draw a single detected person for preview even if strict angle checks reject it. Never mark it valid.
+          draw(r,w,h,found.length===1?found[0]:null);canvas.classList.remove('pose-stale');
           $('angle').textContent=r.angle===null?'— · 辨識不足':r.smooth.toFixed(1)+'°';
+          say('livePose',r.quality==='valid'?(active?'錄影中 · YOLO 辨識':'YOLO 預覽中'):'YOLO · 骨架僅供預覽（'+r.quality+'）',r.quality==='valid'?'good':'warn');
+          $('poseLatency').textContent='推論 '+Math.round(elapsed)+' ms';
           rates.push({t,ok:r.quality==='valid'});rates=rates.filter(x=>x.t>=t-3000);
           if(r.angle!==null)calSamples.push({t,value:r.angle});calSamples=calSamples.filter(x=>x.t>=t-2400);
         }
@@ -179,9 +187,9 @@
         }
         nextPose=Math.max(begin+1000/15,performance.now()+(elapsed>100?Math.min(90,elapsed*.18):0));
       }catch(e){
-        job?.flags.add('inference_failure');engine=null;$('angle').textContent='—';
+        job?.flags.add('inference_failure');engine=null;$('angle').textContent='—';poseErrors++;say('livePose','YOLO 推論失敗 · 原始影片仍錄製','warn');cx.clearRect(0,0,canvas.width,canvas.height);
         say('model','推論暫停，繼續保留原始影片。'+e.message,'warn');
-        await rt.close().catch(()=>{});if(rt.backend==='webgpu')loadModel(false);
+        await rt.close().catch(()=>{});if(rt.backend==='webgpu'&&poseErrors<=1)loadModel(false);
       }
     })().finally(()=>{pending=null;});
   }
@@ -222,7 +230,8 @@
 
   function recorder(){
     if(!window.MediaRecorder)throw Error('此瀏覽器沒有錄影 API，請用原生相機備援。');
-    const supported=['video/webm;codecs=vp8','video/mp4','video/webm'].filter(x=>MediaRecorder.isTypeSupported?.(x)&&video.canPlayType(x));
+    const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+    const supported=(ios?['video/mp4','video/webm;codecs=vp8','video/webm']:['video/webm;codecs=vp8','video/mp4','video/webm']).filter(x=>MediaRecorder.isTypeSupported?.(x)&&video.canPlayType(x));
     for(const mimeType of [...supported,undefined]){
       try{return new MediaRecorder(stream,{...(mimeType?{mimeType}:{}),videoBitsPerSecond:2500000});}catch{}
     }
@@ -247,7 +256,7 @@
       active=job;pickedEMG=null;
       note(job,emg?'web_timer_start':'recording_start',emg?'operator_timer':'media_recorder',job.start.monotonic_time_ms);
       $('phase').textContent=emg?'網頁計時中':'錄影中';
-      if(!emg)$('cameraIndicator').textContent='● 錄影中';
+      if(!emg){$('liveCount').textContent='已記錄 0 筆姿勢';$('cameraIndicator').textContent='● 錄影中';$('cameraPanel').classList.add('recording');$('cameraPanel').scrollIntoView({block:'start',behavior:'instant'});if(!engine&&!loading)loadModel();}
       status(emg?'請於 FlexVolt 開始錄製。網頁正在計時。':'原始影片錄製中。','good');
     }catch(e){status(e.message,'warn');}finally{starting=false;controls();}
   };
@@ -310,9 +319,9 @@
       const record={id:job.id,name:stem+'.zip',meta,files};
       mount(record,raw);await persist(last);
     }catch(e){say('saveStatus','量測資料整理失敗：'+e.message,'warn');}
-    finally{active=null;stopping=false;$('phase').textContent='量測已結束';controls();}
+    finally{active=null;stopping=false;$('cameraPanel').classList.remove('recording');$('phase').textContent='量測已結束';controls();}
   }
-  $('stop').onclick=()=>stop();
+  $('stop').onclick=$('previewStop').onclick=()=>stop();
   for(const b of document.querySelectorAll('[data-sync]'))b.onclick=()=>{
     if(!active||stopping||active.events.some(e=>e.event===b.dataset.sync))return;
     note(active,b.dataset.sync,'operator_hint');controls();
@@ -458,7 +467,9 @@
   window.addEventListener('beforeunload',e=>{if(busy()||atRisk()){e.preventDefault();e.returnValue='';}});
   setInterval(()=>{
     const now=performance.now();
+    if(!emg&&stream&&video.requestVideoFrameCallback&&now-lastCallback>450&&video.readyState>=2&&!document.hidden)frame(now,{},stream);
     if(active){
+      if(!emg)$('liveCount').textContent='已記錄 '+active.rows.length+' 筆姿勢（有效 '+active.rows.filter(r=>r.valid_frame).length+' 筆）';
       const seconds=Math.floor((now-active.start.monotonic_time_ms)/1000);
       $('elapsed').textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
       if(!emg&&!stopping&&!document.hidden&&now-lastFrame>2500)interrupted('camera_stalled');
@@ -468,7 +479,12 @@
       if(left<=0)timer=null;
     }
     if(!emg&&stream){
-      if(!lastPose||now-lastPose>450){$('angle').textContent='— · 辨識不足';if(!pending)cx.clearRect(0,0,canvas.width,canvas.height);}
+      const age=lastPose===null?Infinity:now-lastPose;
+      if(age>450){$('angle').textContent='— · 等待新影格';canvas.classList.add('pose-stale');
+        if(age>2000)cx.clearRect(0,0,canvas.width,canvas.height);
+        say('livePose',loading?'YOLO 載入中':!engine?'YOLO 未就緒 · 可繼續錄影':pending?'YOLO 推論中 · 上次骨架已延遲':'YOLO 等待新影格','warn');
+        if(lastResult)$('poseLatency').textContent='上次結果 '+Math.round(age)+' ms 前';
+      }
       const span=rates.length>1?rates.at(-1).t-rates[0].t:0;
       const hz=span>900&&now-rates.at(-1).t<1000?1000*rates.filter(r=>r.ok).length/span:null;
       say('poseRate',hz===null?'有效姿勢 — Hz':'有效姿勢 '+hz.toFixed(1)+' Hz'+(hz<10?' · ⚠ 低於 10 Hz':''),hz!==null&&hz<10?'warn':'');

@@ -394,7 +394,7 @@
       };
       const proof=await readFile('proof','protocol_not_validated'),zoneProfile=await readFile('zonesFile','zones_invalid');
       if(proof&&!F.assessedProof(proof))issues.push({scope:'',flags:'protocol_not_validated',detail:'前測證據格式或門檻未達'});
-      const mvc=await fetch('mvc_reference.json?v=0472').then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json();})
+      const mvc=await fetch('mvc_reference.json?v=0473').then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json();})
         .catch(e=>{issues.push({scope:'',flags:'mvc_candidates_missing',detail:e.message});return null;});
       try{await local();}catch(e){issues.push({scope:'',flags:'local_storage_unavailable',detail:e.message});roster=[];}
       for(const r of roster){
