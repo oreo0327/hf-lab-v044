@@ -81,6 +81,25 @@ async function update(id,fn){
     transaction.onabort=()=>{database.close();reject(failure??transaction.error??Error('資料庫操作失敗'));};
   });
 }
+async function updateMany(entries,fn){
+  const database=await db();
+  return new Promise((resolve,reject)=>{
+    const t=database.transaction('trials','readwrite'),store=t.objectStore('trials');
+    let left=entries.length,failure,next;
+    const current=new Map();
+    for(const id of entries){
+      const request=store.get(id);
+      request.onsuccess=()=>{
+        current.set(id,request.result);
+        if(--left)return;
+        try{next=fn(current);for(const [key,r] of next)store.put({...r,id:key});}
+        catch(e){failure=e;t.abort();}
+      };
+    }
+    t.oncomplete=()=>{database.close();resolve(next);};
+    t.onabort=()=>{database.close();reject(failure??t.error??Error('資料庫批次保存失敗'));};
+  });
+}
 async function sha256(blob){
   const hex=words=>Array.from(words,x=>x.toString(16).padStart(8,'0')).join('');
   if(blob.size<=8*1024**2){
@@ -126,5 +145,5 @@ async function sha256(blob){
   blocks(last);
   return hex(state);
 }
-const api={zip,unzip,openZip,sha256,update,save:r=>op('readwrite',s=>s.put(r)),list:()=>op('readonly',s=>s.getAllKeys()),get:id=>op('readonly',s=>s.get(id)),remove:id=>op('readwrite',s=>s.delete(id))};if(typeof module!=='undefined')module.exports=api;else root.LabStorage=api;
+const api={zip,unzip,openZip,sha256,update,updateMany,save:r=>op('readwrite',s=>s.put(r)),list:()=>op('readonly',s=>s.getAllKeys()),get:id=>op('readonly',s=>s.get(id)),remove:id=>op('readwrite',s=>s.delete(id))};if(typeof module!=='undefined')module.exports=api;else root.LabStorage=api;
 })(typeof window!=='undefined'?window:globalThis);

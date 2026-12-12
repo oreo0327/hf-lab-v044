@@ -1,0 +1,5 @@
+.hf-disabled-reason {display:block; max-width:42rem; margin:.2rem .25rem .45rem; font-size:.82rem; line-height:1.45; color:#384864; flex-basis:100%}
+.hf-disabled-reason[hidden] {display:none}
+.hf-operation-alert {margin:.6rem 0; padding:.6rem .75rem; border-left:4px solid #b96c2b; color:#452914; background:#fff4e2; line-height:1.55}
+.revision-diff {white-space:pre-wrap; overflow-wrap:anywhere; max-height:32rem; overflow:auto}
+#setupWarnings {line-height:1.6}

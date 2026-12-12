@@ -1,8 +1,8 @@
 'use strict';
 (function(root,factory){
-  if(typeof module==='object'&&module.exports)module.exports=factory(require('./study-config.js'),require('./lite-core.js'),require('./analysis.js'),require('./auto.js'));
-  else root.HFFormal=factory(root.HFStudy,root.HFLite,root.HFAnalysis,root.LabAuto);
-})(globalThis,(U,F,A,Auto)=>{
+  if(typeof module==='object'&&module.exports)module.exports=factory(require('./study-config.js'),require('./lite-core.js'),require('./analysis.js'),require('./auto.js'),require('./operations481.js'));
+  else root.HFFormal=factory(root.HFStudy,root.HFLite,root.HFAnalysis,root.LabAuto,root.HFOps);
+})(globalThis,(U,F,A,Auto,O)=>{
   const C=U.config, muscles=['AD','UT'], roles=['side','front','emg'];
   const pct=(v,r)=>Number.isFinite(v)&&r?.value_uV>0?100*v/r.value_uV:null;
   const mean=xs=>A.mean(xs.filter(Number.isFinite));
@@ -31,8 +31,15 @@
     // UT clipping does not by itself invalidate an observable pulse or the AD channel.
     const hints=(record.events??[]).map(m=>({...m,t:e.audit.start+m.t}));
     for(const column of [4,3]){
-      const result=F.eventsFor(e.rows.filter(r=>Number.isFinite(r[column])).map(r=>({t:r[0],v:r[column]})),hints,'emg');
-      if(result)return result;
+      const signal=e.rows.filter(r=>Number.isFinite(r[column])).map(r=>({t:r[0],v:r[column]}));
+      if(F.eventNames.every(name=>hints.some(h=>h.event===name))){
+        const time=F.eventNames.map(name=>hints.findLast(h=>h.event===name).t);
+        const match=O.emgOffsetMatch(F.pulseCandidates(signal,'emg'),time);
+        if(match)return {...match,channel:column-2};
+      }else{
+        const result=F.eventsFor(signal,hints,'emg');
+        if(result)return {events:result,method:'signal_only',hint_offset_estimate_ms:null,channel:column-2};
+      }
     }
     return null;
   }
@@ -67,11 +74,15 @@
     const design=F.condition(p);
     return {study_id:C.study_id,app_version:p.app_version??null,schema_version:p.schema_version??null,
       design_version:p.design_version??'unconfirmed',experiment_stage:C.designs[p.design_version]?.experiment_stage??'unconfirmed',
-      participant_id:p.subject,condition_id:p.condition,height_cm:design.height,tilt_deg:design.tilt,session_id:p.session,session:p.session,
-      date:p.date,trial_id:F.key(p),trial:p.trial,attempt:p.attempt,attempt_id:'A'+String(p.attempt).padStart(2,'0'),
-      setup_id:p.setup_id,operation_side:F.hand(p.subject),quality_policy_version:p.quality_policy_version??null,
+      participant_id:p.subject??null,condition_id:p.condition??null,height_cm:p.height_cm??design?.height??null,tilt_deg:p.tilt_deg??design?.tilt??null,session_id:p.session,session:p.session,
+      date:p.date,trial_id:F.valid(p)?F.key(p):null,trial:p.trial,attempt:p.attempt,attempt_id:Number.isInteger(p.attempt)?'A'+String(p.attempt).padStart(2,'0'):null,
+      recording_id:p.recording_id??p.run_id??null,setup_status_at_capture:p.setup_status_at_capture??null,metadata_revision:p.metadata_revision??0,
+      capture_timestamp:p.capture_timestamp??p.created_utc??null,seating_mode:U.seatingMode(p),seat_adjustable:p.participant_setup?.seat_adjustable??null,
+      seat_height_cm:p.participant_setup?.seat_height_cm??null,elbow_height_cm:p.participant_setup?.elbow_height_cm??null,
+      acromion_height_cm:p.participant_setup?.acromion_height_cm??null,
+      setup_id:p.setup_id,operation_side:U.people.includes(p.subject)?F.hand(p.subject):null,quality_policy_version:p.quality_policy_version??null,
       minimum_valid_trials:p.quality_policy?.minimum_valid_trials??null,williams_sequence:p.williams_sequence??null,
-      ...U.relative(design.height,p.participant_setup)};
+      ...U.relative(p.height_cm??design?.height,p.participant_setup)};
   }
   const metricMap={
     AD_pctMVC:['AD_pctMVC','AD_analysis_eligible','AD_ValidTrials'],
@@ -86,17 +97,22 @@
   function analyze(group,mvc){
     const {p,side,front,emg}=group, base=baseFields(p);
     const snapshots=Object.fromEntries(roles.map(r=>[r,group[r]?.meta]));
-    const approved=U.admission(p), applied=approved?p.quality_policy:null;
-    const allowed=p.design_version===C.design_version&&approved&&!group.independentOnly&&!group.eventConflict;
+    const approved=F.valid(p)&&U.admission(p), applied=approved?p.quality_policy:null;
+    const shortRest=['side','emg'].map(r=>snapshots[r]?.rest_before).filter(x=>x?.short&&
+      [C.trial_rest_s,C.condition_rest_s].includes(x.target_s)&&Number.isFinite(x.observed_s)&&x.observed_s>=0&&x.observed_s<x.target_s);
+    const rest=shortRest[0]??snapshots.side?.rest_before??snapshots.emg?.rest_before;
+    const restExcluded=applied?.rest_rule==='exclude'&&shortRest.length>0;
+    const allowed=p.design_version===C.design_version&&approved&&!group.independentOnly&&!group.eventConflict&&!restExcluded;
     const compatible=r=>{
       const m=snapshots[r];
-      return !!m&&U.identityOK(m,r)&&U.admission(m)&&U.equal(m.participant_setup,p.participant_setup)&&
+      return !!m&&U.identityOK(m,r)&&U.admission(m)&&U.sameSeat(m.participant_setup,p.participant_setup)&&
         U.equal(U.policyFields(m.quality_policy),U.policyFields(p.quality_policy))&&m.williams_sequence===p.williams_sequence;
     };
     const integrity=Object.fromEntries(roles.map(role=>[role,passes(group[role],role)]));
-    const sideEvents=cameraEvents(side),frontEvents=cameraEvents(front), e=emg?.signal, eEvents=emgEvents(emg);
+    const sideEvents=cameraEvents(side),frontEvents=cameraEvents(front), e=emg?.signal, emgMatch=emgEvents(emg), eEvents=emgMatch?.events;
     const sm=pairMapping(sideEvents,eEvents,group.eventConflict||group.sideEmgConflict),fm=pairMapping(frontEvents,eEvents,group.eventConflict||group.frontEmgConflict);
-    const sync={side_emg_sync:sm,front_emg_sync:fm,side_emg_sync_pass:sm.pass,front_emg_sync_pass:fm.pass};
+    const sync={hint_alignment:emgMatch?{method:emgMatch.method,channel:emgMatch.channel,hint_offset_estimate_ms:emgMatch.hint_offset_estimate_ms,
+      hint_residuals_ms:emgMatch.hint_residuals_ms??null}:null,side_emg_sync:sm,front_emg_sync:fm,side_emg_sync_pass:sm.pass,front_emg_sync_pass:fm.pass};
     // Replay might recover poses; timestamps and ROI still belong to the source recording.
     const roi=side?.meta?.roi_snapshot;
     const scopedROI=roi?.schema_version==='roi-2'&&roi.width===side.meta.width&&roi.height===side.meta.height&&
@@ -182,7 +198,7 @@
       angle_valid_cycles:eligibleCount('side_angle_analysis_eligible'),time_valid_cycles:eligibleCount('time_analysis_eligible'),
       cycle_mean_duration_s:admitted('time_analysis_eligible')?mean(cycles.map(c=>c.duration_s)):null,
       trial_total_duration_s:admitted('time_analysis_eligible')?cycles.reduce((s,c)=>s+c.duration_s,0):null,
-      ...obs,rest_before_s:side?.meta?.rest_before?.observed_s??null,rest_target_s:side?.meta?.rest_before?.target_s??null,
+      ...obs,rest_before_s:rest?.observed_s??null,rest_target_s:rest?.target_s??null,rest_rule:applied?.rest_rule??null,rest_excluded:restExcluded,
       AD_emg_recording_mean_uV:e?mean(e.rows.map(r=>r[3])):null,
       UT_emg_recording_mean_uV:e?mean(e.rows.map(r=>r[4])):null};
     for(const [metric,[field,gate]] of Object.entries(metricMap)){
@@ -199,11 +215,26 @@
     }
     trial.side_trial_max_deg=trial.SideAngle;
     trial.status=Object.values(metricMap).some(([,gate])=>trial[gate])?'formal_metric_available':'available_only';
-    trial.flags=F.joinFlags(cycles.map(c=>c.flags).join('|'),observationConflict?'operator_observation_conflict':'',stopped?'stopped_for_discomfort':'',side?.meta?.rest_before?.short?'rest_below_protocol_reminder':'',!approved?'formal_policy_or_setup_unconfirmed':'',
+    trial.flags=F.joinFlags(cycles.map(c=>c.flags).join('|'),observationConflict?'operator_observation_conflict':'',stopped?'stopped_for_discomfort':'',shortRest.length?'rest_below_protocol_reminder':'',restExcluded?'rest_excluded_by_locked_policy':'',!approved?'formal_policy_or_setup_unconfirmed':'',
       !zones?'zones_missing':'',!segmentPass?'incomplete_cycles':'',!sm.pass?'side_'+sm.reason:'',!fm.pass?'front_'+fm.reason:'',
       ...roles.map(r=>!group[r]?r+'_missing':!integrity[r]?r+'_recording_integrity_failed':approved&&!compatible(r)?r+'_setup_policy_mismatch':''));
-    trial.needs_reanalysis=!!side?.raw&&(!segmentPass||!trial.side_pose_quality_pass||!sm.pass)||
-      !!front?.raw&&!fm.pass;
+    trial.formal_analysis_eligible=trial.status==='formal_metric_available';
+    trial.analysis_exclusion_reason=trial.formal_analysis_eligible?null:F.joinFlags(O.pendingSetup(p),p.protocol_deviation?'protocol_deviation':'',trial.flags);
+    trial.data_state=trial.formal_analysis_eligible?'formal_eligible':!F.valid(p)?'pending_metadata':!emg?.raw?'pending_import':approved?'quality_failed':'exploratory_only';
+    trial.side_sync_residual_ms=sm.residual_ms??null;trial.front_sync_residual_ms=fm.residual_ms??null;
+    trial.sync_residual_limit_ms=C.sync.max_middle_residual_ms;
+    const cycleStat=(key,fn)=>{const xs=cycles.map(c=>c[key]).filter(Number.isFinite);return xs.length?fn(...xs):null;};
+    trial.minimum_side_valid_pct=cycleStat('side_valid_pct',Math.min);
+    trial.minimum_side_valid_hz=cycleStat('side_valid_hz',Math.min);
+    trial.minimum_AD_coverage_pct=cycleStat('AD_coverage_pct',Math.min);
+    trial.minimum_UT_coverage_pct=cycleStat('UT_coverage_pct',Math.min);
+    trial.maximum_AD_clipping_pct=cycleStat('AD_clipping_pct',Math.max);
+    trial.maximum_UT_clipping_pct=cycleStat('UT_clipping_pct',Math.max);
+    trial.clipping_limit_pct=p.quality_policy?.clipping_limit_pct??null;
+    trial.affected_metrics=Object.entries(metricMap).filter(([key,[,gate]])=>!trial[gate]).map(([key])=>key).join('|');
+    trial.usable_metrics=Object.entries(metricMap).filter(([key,[,gate]])=>trial[gate]).map(([key])=>key).join('|');
+    trial.needs_reanalysis=U.people.includes(p.subject)&&(!!side?.raw&&(!segmentPass||!trial.side_pose_quality_pass||!sm.pass)||
+      !!front?.raw&&!fm.pass);
     const independents=['side','front'].map(r=>F.independentPose(group[r],base,r)).filter(Boolean);
     const independentEMG=F.independentEMG(emg,base,refs).map(renameAvailableMVC);
     return {summary:trial,cycles,sync,segment_events:seg,independentEMG,independentPose:independents.map(x=>x.summary),

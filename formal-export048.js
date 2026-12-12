@@ -27,11 +27,13 @@
       issues.push({code:'quality_revision_collision',detail:'同一品質版本下存在不同設定，須釐清版本。'});
       return {slots:[],issues,policy:null,versions};
     }
+    const modes=new Set(active.map(x=>x.summary.seating_mode??'pending'));
+    if(modes.size>1){issues.push({code:'seating_scheme_conflict',detail:[...modes].join(' / ')});return {slots:[],issues,policy,versions};}
     const setups=new Map(), sequences=new Map(), seenOrders=new Map(), blocked=new Set();
     for(const x of active){
       const {participant_id:id,williams_sequence:n}=x.summary;
       if(!setups.has(id)){setups.set(id,x.participantSetup);sequences.set(id,n);}
-      if(!U.equal(setups.get(id),x.participantSetup)||sequences.get(id)!==n){
+      if(!U.sameSeat(setups.get(id),x.participantSetup)||sequences.get(id)!==n){
         blocked.add(id);issues.push({code:'participant_setup_or_sequence_conflict',detail:id});
       }
       if(seenOrders.has(n)&&seenOrders.get(n)!==id){
@@ -69,7 +71,7 @@
       };
       for(const m of main)choose(slot.find(x=>eligible(x.summary,m)),m);
       choose(slot.find(x=>x.summary.both_muscles_angle_eligible),'AD_UT_paired');
-      const observation=slot.find(x=>x.summary.error_observed);
+      const observation=slot.find(x=>x.summary.error_observed&&!x.summary.rest_excluded);
       if(observation){g.errors.push(observation.summary.error_count);choose(observation,'ErrorCount');}
       for(const m of ['AD','UT']){
         const pick=slot.find(x=>x.summary[m+'_angle_pair_eligible']);
@@ -105,7 +107,8 @@
     }
     const summaries=[...groups.values()].map(({first,metrics,errors,slots:xs})=>{
       const row={ID:first.participant_id,DesignVersion:first.design_version,ExperimentStage:'formal',Condition:first.condition_id,
-        Height:first.height_cm,Tilt:first.tilt_deg,QualityPolicyVersion:policy.version,MinimumValidTrials:policy.minimum_valid_trials,
+        Height:first.height_cm,Tilt:first.tilt_deg,seating_mode:first.seating_mode,seat_height_cm:first.seat_height_cm,
+        elbow_height_cm:first.elbow_height_cm,acromion_height_cm:first.acromion_height_cm,QualityPolicyVersion:policy.version,MinimumValidTrials:policy.minimum_valid_trials,
         ErrorCount:errors.length?errors.reduce((a,b)=>a+b,0):null,ErrorObservationCount:errors.length,
         RecordedTrials:xs.filter(slot=>slot.some(x=>x.summary.recorded_trials)).length,ImportedTrials:xs.length,
         AnalyzedTrials:xs.filter(slot=>slot.some(x=>x.summary.analyzed_trials)).length,
@@ -175,6 +178,8 @@
       height_relative_desk_cm:['cm','料盒高度減固定桌高。'],height_relative_elbow_cm:['cm','料盒高度減該受測者坐姿肘高。'],
       height_relative_shoulder_cm:['cm','料盒高度減該受測者坐姿肩峰高度。負值表示低於肩峰。'],
       elbow_desk_difference_cm:['cm','實測坐姿肘高減固定桌高。'],
+      rest_rule:['類別','量測前鎖定的休息規則。warn 保留偏差，exclude 排除有明確短休息紀錄的正式指標。'],
+      rest_excluded:['布林','側面或 EMG 有明確短休息紀錄，且適用版本已鎖定排除。'],
       recorded_trials:['計數','該嘗試至少找到一種可讀取原件。裝置端獨立計數見錄製頁。'],
       imported_trials:['計數','批次中核對到這個嘗試，不保證內容可分析。'],
       analyzed_trials:['計數','該嘗試至少讀取一種姿勢或 EMG 訊號。'],

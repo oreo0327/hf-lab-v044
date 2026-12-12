@@ -1,30 +1,37 @@
 <!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>研究與工作站設定｜HF Lab v0.4.8</title><link rel="stylesheet" href="lite.css?v=048">
-<script defer src="study-config.js?v=048"></script><script defer src="core.js?v=048"></script><script defer src="auto.js?v=048"></script>
-<script defer src="analysis.js?v=048"></script><script defer src="formal.js?v=048"></script><script defer src="quality043.js?v=048"></script>
-<script defer src="storage.js?v=048"></script><script defer src="lite-core.js?v=048"></script><script defer src="study-setup.js?v=048"></script></head>
-<body><header class="mast"><a href="index.html" class="logo">HF Lab <small>v0.4.8</small></a></header>
+<title>研究與工作站設定｜HF Lab v0.4.8.1</title><link rel="stylesheet" href="lite.css?v=0481">
+<script defer src="study-config.js?v=0481"></script><script defer src="core.js?v=0481"></script><script defer src="auto.js?v=0481"></script>
+<script defer src="analysis.js?v=0481"></script><script defer src="formal.js?v=0481"></script><script defer src="quality043.js?v=0481"></script>
+<script defer src="storage.js?v=0481"></script><script defer src="lite-core.js?v=0481"></script><script defer src="operations481.js?v=0481"></script><script defer src="study-setup.js?v=0481"></script><link rel="stylesheet" href="site-notices481.css?v=0481"><script defer src="site-notices481.js?v=0481"></script></head>
+<body><header class="mast"><a href="index.html" class="logo">HF Lab <small>v0.4.8.1</small></a></header>
 <main><h1>研究與工作站設定</h1><p id="setupStatus" role="status"></p>
+<section><h2>座椅方案</h2><form id="seatingForm"><div class="inputs">
+<label>座椅方案<select name="mode"><option value="pending">尚未確認</option><option value="fixed">固定座椅</option><option value="adjustable">可調式座椅</option></select></label>
+<label>實際固定座高（cm）<input name="fixed" type="number" min="1" max="180" step=".1"></label>
+<label>肘高容許差（可選，cm）<input name="tolerance" type="number" min="0" max="30" step=".1" placeholder="建議初值 1"></label>
+<label>超過可調式肘高差時<select name="rule"><option value="warn">僅提示</option><option value="exclude">依鎖定規則排除正式分析</option></select></label>
+<label>變更說明<input name="reason" required maxlength="180"></label></div><button>保存工作站座椅方案</button></form><p id="seatingState"></p></section>
 <section><h2>正式研究設定</h2><p>完成新高度補充前測後，由研究團隊確認同一取料距離、截頂上限與每配置最低有效完整試次數。</p>
 <form id="qualityForm"><div class="inputs"><label>品質版本<input name="version" required maxlength="40" placeholder="例如 Q1"></label>
 <label>共同取料距離（cm）<input name="reach_cm" required type="number" step=".1" min="1" max="200"></label>
 <label>截頂排除上限（%）<input name="clipping_limit_pct" required type="number" step=".1" min="0" max="100"></label>
 <label>每配置最低有效完整試次<input name="minimum_valid_trials" required type="number" min="1" max="5"></label>
+<label>休息未達 SOP 時的正式判定<select name="rest_rule" required><option value="warn">保留偏差紀錄</option><option value="exclude">排除有明確休息不足紀錄的試次</option></select></label>
 <label>確認人代碼<input name="approved_by" required maxlength="60"></label><label>生效範圍<input name="affected_scope" required maxlength="110"></label>
 <label>確認或變更原因<input name="reason" required maxlength="170"></label></div>
 <label><input name="supplemental_pilot_confirmed" type="checkbox" required> 已完成新高度補充前測</label>
 <div id="feasibility" class="inputs"></div><button>確認並鎖定此版本</button></form><p id="qualityState"></p></section>
-<section><h2>個人化座椅</h2><p>上臂自然垂下、屈肘約 90°，調整到肘部與 75.5 cm 桌面大致同高。確認腳底有穩定支撐；正式取料時前臂不靠桌。</p>
+<section><h2>受測者座椅與人體尺寸</h2><p>固定座椅只紀錄肘高差。可調式座椅可在肩膀放鬆、屈肘約 90° 時調整到桌面附近。請實測座高、肘高及肩峰高度，量測仍可先開始。</p><p id="elbowStatus" role="status"></p>
 <form id="seatForm"><div class="inputs"><label>受測者<select name="participant_id" id="seatParticipant"></select></label>
-<label>座高（cm）<input name="seat_height_cm" required type="number" step=".1" min="1" max="180"></label>
-<label>坐姿肘高（cm）<input name="elbow_height_cm" required type="number" step=".1" min="1" max="230"></label>
-<label>坐姿肩峰高（cm）<input name="acromion_height_cm" required type="number" step=".1" min="1" max="250"></label>
-<label>取料距離（cm）<input name="reach_distance_cm" required type="number" step=".1" min="1" max="200"></label>
-<label>Williams 序列<select name="sequence" id="seatSequence" required></select></label>
+<label>座高（cm）<input name="seat_height_cm" type="number" step=".1" min="1" max="180"></label>
+<label>坐姿肘高（cm）<input name="elbow_height_cm" type="number" step=".1" min="1" max="230"></label>
+<label>坐姿肩峰高（cm）<input name="acromion_height_cm" type="number" step=".1" min="1" max="250"></label>
+<label>取料距離（cm）<input name="reach_distance_cm" type="number" step=".1" min="1" max="200"></label>
+<label>Williams 序列<select name="sequence" id="seatSequence"></select></label>
 <label>備註<input name="setup_notes" maxlength="170"></label></div>
 <label><input name="footrest_used" type="checkbox"> 使用腳踏板</label>
-<label><input name="seat_setup_confirmed" type="checkbox" required> 已實測並確認，六配置共用此座高</label>
+<label><input name="seat_setup_confirmed" type="checkbox"> 已實測並確認，六配置共用此座高</label>
 <button>保存此受測者設定</button></form><div id="relativeHeights" class="table-wrap"></div></section>
 <section><h2>每配置開始前</h2><form id="preflightForm"><div class="inputs">
 <label>受測者<select name="participant_id" id="preflightParticipant"></select></label><label>配置<select name="condition_id" id="preflightCondition"></select></label>
@@ -37,4 +44,4 @@
 <button>保存本配置前置紀錄</button></form><div id="baselineFiles" class="actions"></div></section>
 <section><h2>裝置共用設定</h2><p>把同一份設定下載後匯入三台設備。原始基線和錄影另外保留，不會隨設定上傳。</p>
 <div class="actions"><button id="exportStudy">下載研究設定 JSON</button><label>匯入研究設定<input id="importStudy" type="file" accept=".json"></label></div></section>
-</main></body></html>
+<details class="advanced"><summary>操作紀錄與問題診斷</summary><button id="operationLog">匯出操作紀錄 JSON</button></details></main></body></html>

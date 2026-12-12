@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>資料補登中心｜HF Lab v0.4.8.1</title><link rel="stylesheet" href="lite.css?v=0481"><script defer src="core.js?v=0481"></script><script defer src="auto.js?v=0481"></script><script defer src="analysis.js?v=0481"></script><script defer src="formal.js?v=0481"></script><script defer src="quality043.js?v=0481"></script><script defer src="storage.js?v=0481"></script><script defer src="study-config.js?v=0481"></script><script defer src="lite-core.js?v=0481"></script><script defer src="operations481.js?v=0481"></script><script defer src="metadata-review481.js?v=0481"></script><link rel="stylesheet" href="site-notices481.css?v=0481"><script defer src="site-notices481.js?v=0481"></script></head><body><header class="mast"><a href="index.html" class="logo">HF Lab <small>v0.4.8.1</small></a></header><main><h1>資料補登中心</h1><p>補登能以原始紀錄或現場資料確認的資訊。原始影片、肌電、影格、事件及量測當時設定都會保留。</p>
+<section><div class="actions"><label>匯入一筆錄製 ZIP<input id="importCapture" type="file" accept=".zip"></label><button id="openAnalyze">前往重新分析</button></div><p id="reviewStatus" role="status"></p><div id="reviewList" class="table-wrap"></div></section>
+<section><h2>本次修訂</h2><p>單筆可補登識別和觀察。多筆必須是同一受測者／配置及實際共同工作站，只能一起補登共用設定。留空欄位沿用。</p>
+<form id="metadataForm"><div id="identityEdits" class="inputs"></div><div id="setupEdits" class="inputs"></div>
+<details><summary>補登座椅與人體尺寸</summary><div class="inputs" id="seatEdits"></div><label><input type="checkbox" name="seat_confirmed"> 已以實測紀錄核對座椅及人體尺寸</label></details>
+<details><summary>補登操作觀察</summary><div class="inputs" id="observationEdits"></div><label><input type="checkbox" name="observation_confirmed"> 已核對三類失誤計數（包括實際為零）</label></details>
+<label><input type="checkbox" name="prior_baseline"> 同意套用該配置已核對的共用基線及前置檢查，且可證實基線在配置操作前完成</label>
+<label><input type="checkbox" name="plan_seat"> 套用研究設定中的個人工作站，且可證實量測當時使用相同設定</label>
+<label>修訂原因及依據<input id="metadataReason" name="reason" maxlength="250" required></label>
+<label><input type="checkbox" name="attested" required> 已核對原始記錄，以上欄位確實適用於選取的量測</label>
+<div class="actions"><button id="previewRevision" type="button">預覽變更</button><button id="commitRevision" disabled>保存修訂並重判</button><button id="bundleRevised" type="button">下載選取資料 ZIP</button></div>
+<p id="reviewHelp" role="status">先勾選資料並預覽前後差異。</p><pre id="difference" class="revision-diff"></pre></form></section>
+<details class="advanced"><summary>操作紀錄與問題診斷</summary><button id="operationLog">匯出操作紀錄 JSON</button></details>
+</main></body></html>

@@ -16,7 +16,7 @@
   const pad=i=>String(i).padStart(2,'0');
   const key=p=>[p.subject,p.condition,'R'+pad(p.trial),'A'+pad(p.attempt)].join('_');
   const stem=(p,role)=>key(p)+'_'+role.toUpperCase();
-  const scope=p=>[p.design_version??'pilot-v1',p.date,p.session,key(p)].join('/');
+  const scope=p=>!valid(p)&&p.recording_id?'unassigned/'+p.recording_id:[p.design_version??'pilot-v1',p.date,p.session,key(p)].join('/');
   const station=(p,role)=>[p.session,p.subject,role,p.setup_id].join('/');
   function valid(p){
     return people.includes(p?.subject)&&!!condition(p)&&Number.isInteger(p.trial)&&p.trial>=1&&p.trial<=5&&Number.isInteger(p.attempt)&&p.attempt>=1&&p.attempt<=99&&
@@ -546,5 +546,5 @@
     });
   }
   return {version,method,protocol,people,conditions,orders,roles,limits,hand,key,stem,scope,station,valid,next,assigned,parseName,condition,Tracker,smoothed,
-    frameQuality,effectiveZones,segments,segmentsInWork,workRanges,eventNames,eventsFor,fit,assessedProof,processingCheck,readEMG,analyze,aggregate,conditionMetrics,identifiers,safeZones,summaryAngle,independentEMG,independentPose,joinFlags};
+    frameQuality,effectiveZones,segments,segmentsInWork,workRanges,eventNames,eventsFor,pulseCandidates,fit,assessedProof,processingCheck,readEMG,analyze,aggregate,conditionMetrics,identifiers,safeZones,summaryAngle,independentEMG,independentPose,joinFlags};
 });

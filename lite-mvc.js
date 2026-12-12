@@ -8,7 +8,7 @@
     for(const x of rows){const tr=body.insertRow();for(const c of x)tr.insertCell().textContent=c;}
     return t;
   }
-  fetch('mvc_reference.json?v=048').then(r=>{if(!r.ok)throw Error('無法載入正式 MVC 參考值');return r.json();}).then(j=>{
+  fetch('mvc_reference.json?v=0481').then(r=>{if(!r.ok)throw Error('無法載入正式 MVC 參考值');return r.json();}).then(j=>{
     $('mvcTable').replaceChildren(table(['受測者','肌群','參考值 µV','來源日期','量測方法','品質旗標'],F.people.flatMap(p=>['AD','UT'].map(m=>{
       const q=j.participants[p][m];return [p,m,q.value_uV.toFixed(2),q.date,j.methods?.[m]??'未登記方法',q.flags.join('、')||'無已知旗標'];
     }))));
