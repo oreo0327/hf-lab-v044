@@ -1,29 +1,29 @@
 'use strict';
 (function(root,factory){
-  if(typeof module!=='undefined')module.exports=factory(require('./core.js'),require('./auto.js'),require('./analysis.js'),require('./quality043.js')(require('./analysis.js')).mvcClipping);
-  else root.HFLite=factory(root.PoseCore,root.LabAuto,root.HFAnalysis,root.HFAnalysis.mvcClipping);
-})(globalThis,(Pose,Auto,A,mvcClipping)=>{
-  const version='v0.4.7.3',method='hf-lab-sop-01', protocol='hf-lite-shrug-1';
-  const people=['P1','P2','P3','P4','P5','P6'];
-  const heights=[75.5,75.5,86,86,96.8,96.8];
-  const conditions=heights.map((height,i)=>({id:'C'+(i+1),height,tilt:i%2*30}));
-  const sequence=[1,2,6,3,5,4];
-  const orders=Array.from({length:6},(_,i)=>sequence.map(c=>'C'+((c+i-1)%6+1)));
-  const limits={valid_pct:80,coverage_pct:90,valid_hz:10,max_gap_ms:250,emg_pct:95,emg_gap_ms:20,sync_residual_ms:100};
+  if(typeof module!=='undefined')module.exports=factory(require('./core.js'),require('./auto.js'),require('./analysis.js'),require('./quality043.js')(require('./analysis.js')).mvcClipping,require('./study-config.js'));
+  else root.HFLite=factory(root.PoseCore,root.LabAuto,root.HFAnalysis,root.HFAnalysis.mvcClipping,root.HFStudy);
+})(globalThis,(Pose,Auto,A,mvcClipping,U)=>{
+  const version='v'+U.config.app_version,method='hf-lab-sop-01', protocol='hf-lite-shrug-1';
+  const {people,orders,config}=U;
+  const conditions=U.conditions('pilot-v1');
+  const limits={...config.pose,emg_pct:config.emg.interval_coverage_pct,emg_gap_ms:config.emg.max_adjacent_gap_ms,sync_residual_ms:config.sync.max_middle_residual_ms};
   const roles=['front','side','emg'];
-  const condition=p=>conditions.find(c=>c.id===p.condition);
-  const hand=p=>p==='P6'?'left':'right';
+  const condition=p=>{
+    const row=(p.design_version?U.conditions(p.design_version):conditions).find(c=>c.id===p.condition);
+    return row||p.design_version==='unconfirmed'?{id:p.condition,height:p.height_cm??row?.height??null,tilt:p.tilt_deg??row?.tilt??null}:null;
+  };
+  const hand=U.hand;
   const pad=i=>String(i).padStart(2,'0');
   const key=p=>[p.subject,p.condition,'R'+pad(p.trial),'A'+pad(p.attempt)].join('_');
   const stem=(p,role)=>key(p)+'_'+role.toUpperCase();
-  const scope=p=>[p.date,p.session,key(p)].join('/');
+  const scope=p=>[p.design_version??'pilot-v1',p.date,p.session,key(p)].join('/');
   const station=(p,role)=>[p.session,p.subject,role,p.setup_id].join('/');
   function valid(p){
     return people.includes(p?.subject)&&!!condition(p)&&Number.isInteger(p.trial)&&p.trial>=1&&p.trial<=5&&Number.isInteger(p.attempt)&&p.attempt>=1&&p.attempt<=99&&
       /^\d{4}-\d{2}-\d{2}$/.test(p.date)&&Number.isFinite(Date.parse(p.date))&&/^[\w-]{1,60}$/.test(p.session)&&/^[\w-]{1,40}$/.test(p.setup_id);
   }
   function next(p,order){
-    if(p.trial<5)return {...p,trial:p.trial+1,attempt:1};
+    if(p.trial<config.trials_per_condition)return {...p,trial:p.trial+1,attempt:1};
     const sequence=orders[order-1],i=sequence?.indexOf(p.condition);
     if(!sequence||i<0)throw Error('已完成本條件；請先套用研究團隊分配的 Williams 序列。');
     if(i===5)throw Error('已到本位受測者的最後一個試次。');
@@ -181,7 +181,7 @@
     const [a,b,c]=x.map(q=>q.t),[u,v,w]=y.map(q=>q.t);
     if(!(a<b&&b<c&&u<v&&v<w))return null;
     const slope=(w-u)/(c-a), residual=Math.abs(u+(b-a)*slope-v);
-    if(slope<.90||slope>1.10||!Number.isFinite(residual))return null;
+    if(slope<config.sync.min_slope||slope>config.sync.max_slope||!Number.isFinite(residual))return null;
     return {slope,residual_ms:residual,map:t=>u+(t-a)*slope,invert:t=>a+(t-u)/slope,first:a,last:c,reference:[u,v,w]};
   }
   function summaryAngle(rows,from,to){
@@ -195,8 +195,9 @@
   function processingCheck(emg){
     if(!emg?.signature||emg.explorationOnly)return false;
     const x=JSON.parse(emg.signature), f=x.filters??[];
-    return x.frequency===1000&&(x.downSampleCount??1)===1&&+f.find(k=>k.type==='RMS')?.params?.windowSize?.value===30&&
-      +f.find(k=>k.type==='Offset')?.params?.offset?.value===5;
+    return x.frequency===config.emg.sample_rate_hz&&(x.downSampleCount??1)===1&&
+      +f.find(k=>k.type==='RMS')?.params?.windowSize?.value===config.emg.rms_window_ms&&
+      +f.find(k=>k.type==='Offset')?.params?.offset?.value===config.emg.offset_uV;
   }
   function assessedProof(proof){
     const ref=proof?.reference;
@@ -212,7 +213,8 @@
   function validProofRange(p){
     return typeof p?.scope==='string'&&/^[\w-]{1,40}\/[\w-]{1,40}$/.test(p.scope)&&typeof p.version==='string'&&Number.isFinite(Date.parse(p.checked_utc));
   }
-  function assessTrial(group,mvc,proof){
+  // Historical pilot compatibility only. New formal analysis never uses this aggregate gate.
+  function assessHistoricalTrial(group,mvc,proof){
     const {side,front,emg,p}=group;
     const base={participant_id:p.subject,condition_id:p.condition,trial_id:key(p),trial:p.trial,attempt:p.attempt,
       session:p.session,date:p.date,height_cm:condition(p).height,tilt_deg:condition(p).tilt,operation_side:hand(p.subject)};
@@ -446,13 +448,16 @@
       'emg_candidate_mean_uV','emg_candidate_pctMVC'].map(k=>m+'_'+k))];
   const identifiers=['participant_id','condition_id','trial_id','trial','attempt','session','date','height_cm','tilt_deg','operation_side'];
   function analyze(group,mvc,proof){
-    const result=assessTrial(group,mvc,proof), {summary,cycles}=result;
+    const result=assessHistoricalTrial(group,mvc,proof), {summary,cycles}=result;
     const base=Object.fromEntries(identifiers.map(k=>[k,summary[k]])), refs=mvc?.participants?.[group.p.subject];
     const pose=['side','front'].map(role=>independentPose(group[role],base,role)).filter(Boolean);
     const emg=independentEMG(group.emg,base,refs);
     const crossSource=['side','front','emg'].map(role=>[role+'_source_file',group[role]?.label??group[role]?.meta?.raw_name??null]);
     for(const c of cycles){
-      [c.AD_mean_uV,c.UT_mean_uV]=c.available;
+      const [ad,ut]=c.available;
+      c.AD_available_mean_uV=ad;c.UT_available_mean_uV=ut;
+      // The legacy pilot table retains its exploratory column aliases.
+      c.AD_mean_uV=ad;c.UT_mean_uV=ut;
       delete c.available;
       for(const m of ['AD','UT'])c[m+'_candidate_pctMVC']=pctMVC(c[m+'_mean_uV'],refs?.[m]);
       if(c.AD_candidate_pctMVC>100||c.UT_candidate_pctMVC>100)c.mvc_quality_flags=joinFlags(c.mvc_quality_flags,'candidate_pct_above_100');
@@ -541,5 +546,5 @@
     });
   }
   return {version,method,protocol,people,conditions,orders,roles,limits,hand,key,stem,scope,station,valid,next,assigned,parseName,condition,Tracker,smoothed,
-    frameQuality,effectiveZones,segments,segmentsInWork,workRanges,eventNames,eventsFor,fit,assessedProof,processingCheck,readEMG,analyze,aggregate,conditionMetrics,identifiers};
+    frameQuality,effectiveZones,segments,segmentsInWork,workRanges,eventNames,eventsFor,fit,assessedProof,processingCheck,readEMG,analyze,aggregate,conditionMetrics,identifiers,safeZones,summaryAngle,independentEMG,independentPose,joinFlags};
 });

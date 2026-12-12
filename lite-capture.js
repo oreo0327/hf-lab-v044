@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-  const F=HFLite,S=LabStorage,$=id=>document.getElementById(id), role=new URLSearchParams(location.search).get('view'), emg=role==='emg';
+  const U=HFStudy,C=U.config,F=HFLite,S=LabStorage,$=id=>document.getElementById(id), role=new URLSearchParams(location.search).get('view'), emg=role==='emg';
   if(!F.roles.includes(role)){location.replace('index.html');return;}
   const video=$('preview'),canvas=$('skeleton'),cx=canvas.getContext('2d');
   const say=(id,text,kind='')=>{const el=$(id);el.textContent=text;el.className=kind;};
@@ -14,42 +14,69 @@
     'source_media_time_ms','video_time_ms','timestamp_source','operation_side','inference_ms','shoulder_x','shoulder_y','shoulder_c','elbow_x','elbow_y','elbow_c',
     'hip_x','hip_y','hip_c','wrist_x','wrist_y','wrist_c','angle_deg','angle_online_smooth_deg','angle_smoothed_deg','valid_frame','quality','shrug_metric'];
   const eventColumns=['event','t','unix_time_ms','monotonic_time_ms','wall_observed_ms','video_time_ms','source','manually_verified'];
-  const edit=['subject','condition','trial','attempt','date','session','station','series','importPlan'];
-  let p,assignments=read('hf047:assignments',{}),profiles=read('hf047:profiles',{}),zones=read('hf047:zones',{});
+  const edit=['subject','condition','trial','attempt','date','session','station','series','importPlan','designVersion'];
+  let p,plan,assignments=read('hf047:assignments',{}),profiles=read('hf047:profiles',{}),zones=read('hf048:roi',{});
   let stream,engine,loading=false,opening=false,active,starting=false,stopping=false,last,pending,lastPose=null;
-  let roster=[],timer=null,cameraVersion=0,cal=null,calSamples=[],zoneMode,previewTrack=new F.Tracker(),lastFrame=0,lastMedia=null,rates=[],nextPose=0,wake;
+  let roster=[],timer=null,zoneMode,previewTrack=new F.Tracker(),lastFrame=0,lastMedia=null,rates=[],nextPose=0,wake;
   let pickedEMG=null,readSerial=0, lastCallback=0, lastResult=null, poseErrors=0;
   const status=(s,k)=>say('captureStatus',s,k);
   const busy=()=>!!active||starting||stopping;
   const atRisk=()=>last&&!last.saved&&!last.confirmed;
   const idFor=(cfg,r=role)=>'lite/'+F.scope(cfg)+'/'+r;
-  const station=()=>F.station(p,role);
+  const orientation=()=>screen.orientation?.type??(matchMedia('(orientation: landscape)').matches?'landscape':'portrait');
+  const activeZones=()=>U.roiSnapshot(p,role,zones,video.videoWidth,video.videoHeight,orientation());
+  const isFormal=()=>p?.design_version===C.design_version;
+  const order=subject=>isFormal()?plan?.assignments?.[subject]:assignments[subject];
+  function snapshot(cfg){
+    const quality=plan?.policies?.[plan.active_policy];
+    const preflight=plan?.checks?.[[cfg.design_version,cfg.date,cfg.session,cfg.subject,cfg.condition,cfg.setup_id].join('/')];
+    return {...cfg,participant_setup:plan?.seats?.[cfg.subject]??null,quality_policy:isFormal()?quality??null:null,
+      quality_policy_version:isFormal()?quality?.version??null:null,williams_sequence:order(cfg.subject)??null,preflight:preflight??null};
+  }
+  const formalReady=()=>!isFormal()||U.admission(snapshot(p));
   const track=()=>stream?.getVideoTracks()[0];
   const visibleCamera=()=>track()?.readyState==='live'&&!track().muted&&video.readyState>=2&&performance.now()-lastFrame<2200;
   const liveID=()=>idFor(p);
   const existing=()=>roster.some(x=>x.id===liveID());
   const selected=()=>({subject:$('subject').value,condition:$('condition').value,trial:+$('trial').value,attempt:+$('attempt').value,
-    date:$('date').value,session:$('session').value.trim(),setup_id:$('station').value.trim()});
+    date:$('date').value,session:$('session').value.trim(),setup_id:$('station').value.trim(),design_version:$('designVersion').value});
   function layout(cfg){
+    const version=C.designs[cfg.design_version]?cfg.design_version:'pilot-v2';
+    $('designVersion').value=version;
+    fill('condition',U.conditions(version).map(c=>[c.id,c.id+' · '+c.height+' cm／'+c.tilt+'°']));
     for(const field of ['subject','condition','trial','attempt','date','session'])$(field).value=cfg[field];
-    $('station').value=cfg.setup_id;$('series').value=assignments[cfg.subject]??'';p=selected();
-    keep('hf047:last-'+role,p);
+    $('station').value=cfg.setup_id;p=selected();$('series').value=order(cfg.subject)??'';
+    keep('hf048:last-'+role,p);
     $('fileName').textContent=F.stem(p,role)+(emg?'.txt':'');
-    const s=assignments[p.subject];
+    const s=order(p.subject);
     $('seriesHint').textContent=(F.hand(p.subject)==='left'?'左手 · 側面鏡像':'右手')+' · '+(s?'S'+s+' · '+F.orders[s-1].join(' → '):'尚未分配 Williams 序列');
-    const z=zones[station()];
-    $('zoneStatus').textContent=z?Object.keys(z).map(k=>({home:'起點',pick:'取料區',drop:'目標盒'})[k]).join('、')+'已設定':'未設定操作區';
+    const z=activeZones(),relative=U.relative(F.condition(p)?.height,plan?.seats?.[p.subject]);
+    const next=F.orders[s-1]?.[F.orders[s-1].indexOf(p.condition)+1];
+    $('studyState').textContent=(isFormal()?'正式實驗 · formal-v2':'前測 · '+p.design_version)+' · '+
+      (relative.height_relative_shoulder_cm===null?'肩峰高待實測':'相對肩峰 '+relative.height_relative_shoulder_cm+' cm')+
+      ' · 下一配置 '+(next??'—')+(isFormal()&&!formalReady()?' · 待確認品質設定、個人座椅、序列及本配置前置檢查':'');
+    $('zoneStatus').textContent=Object.keys(z).length?Object.keys(z).map(k=>({home:'起點',pick:'取料區',drop:'目標盒'})[k]).join('、')+'已設定':'未設定本配置與機位的操作區';
     stats();controls();
   }
+  function restBefore(cfg,wall=Date.now()){
+    const previous=roster.filter(x=>x.meta.design_version===cfg.design_version&&x.meta.session===cfg.session&&x.meta.subject===cfg.subject&&x.meta.date===cfg.date&&
+      Number.isFinite(x.meta.stop?.wall_observed_ms)&&x.meta.stop.wall_observed_ms<=wall).sort((a,b)=>b.meta.stop.wall_observed_ms-a.meta.stop.wall_observed_ms)[0];
+    if(!previous)return null;
+    const different=previous.meta.condition!==cfg.condition;
+    const target=different?C.condition_rest_s:C.trial_rest_s, seconds=(wall-previous.meta.stop.wall_observed_ms)/1000;
+    return {previous_trial_id:F.key(previous.meta),target_s:target,observed_s:seconds,short:seconds<target,
+      type:different?'between_conditions':'between_attempts',clock:'device_wall_observed'};
+  }
   function stats(){
-    const current=roster.filter(r=>r.meta.subject===p.subject&&r.meta.session===p.session&&r.meta.date===p.date);
+    const current=roster.filter(r=>r.meta.subject===p.subject&&r.meta.session===p.session&&r.meta.date===p.date&&r.meta.design_version===p.design_version);
     const count=new Set(current.filter(r=>emg?r.meta.raw_emg_present:r.meta.playable).map(r=>r.meta.condition+'/'+r.meta.trial)).size;
-    $('stats').textContent='此裝置 '+count+'／30 試次有原始檔'+(emg?' · '+current.filter(r=>!r.meta.raw_emg_present).length+' 筆待匯入':'');
+    $('stats').textContent='此裝置 '+count+'／'+(U.orders.length*C.trials_per_condition)+' 試次有原始檔；整合有效試次見分析頁'+(emg?' · '+current.filter(r=>!r.meta.raw_emg_present).length+' 筆待匯入':'');
   }
   function controls(){
     const lock=busy()||!!atRisk();
     for(const id of edit)$(id).disabled=lock;
-    $('start').disabled=lock||!F.valid(p)||!emg&&!visibleCamera()||existing();
+    if(isFormal())$('series').disabled=true;
+    $('start').disabled=lock||!F.valid(p)||!formalReady()||!emg&&!visibleCamera()||existing();
     $('stop').disabled=!active||stopping;
     $('previewStop').disabled=!active||stopping;$('previewStop').hidden=emg||!active;$('retryModel').disabled=loading||!!engine||emg||!stream;
     $('next').disabled=lock||!existing()&&!last?.confirmed;
@@ -57,7 +84,8 @@
     $('loadHistory').disabled=lock||!$('history').value;$('copy').disabled=!F.valid(p);$('signal').disabled=!$('emgInput').files[0];
     for(const b of document.querySelectorAll('[data-sync]'))b.disabled=!active||stopping||active.events.some(e=>e.event===b.dataset.sync);
     for(const b of document.querySelectorAll('[data-zone]'))b.disabled=lock||!visibleCamera();
-    $('checkCal').disabled=lock||!visibleCamera();
+    $('stopDiscomfort').disabled=!active||stopping;
+    $('saveObservation').disabled=lock||!last?.saved;
   }
   async function refresh(){
     const ids=(await S.list()).filter(id=>id.startsWith('lite/')&&id.endsWith('/'+role));
@@ -66,13 +94,19 @@
     fill('history',[['','選擇已保存紀錄'],...roster.sort((a,b)=>b.meta.created_utc.localeCompare(a.meta.created_utc)).slice(0,100)
       .map(r=>[r.id,r.meta.date+' · '+r.name+(r.meta.partial?' · 不完整':emg&&!r.meta.raw_emg_present?' · 待匯入':'')])]);
     if(roster.some(r=>r.id===old))$('history').value=old;
+    const rest=!busy()&&!timer&&!existing()?restBefore(p):null;
+    if(rest?.short)timer={end:performance.now()+1000*(rest.target_s-rest.observed_s),name:rest.type==='between_conditions'?'條件間休息':'試次間休息'};
     stats();controls();
   }
   const download=(name,url)=>{const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();};
   const stamp=(t=performance.now())=>({monotonic_time_ms:t,unix_time_ms:performance.timeOrigin+t,wall_observed_ms:Date.now()});
   const note=(j,event,source='system',t=performance.now())=>j.events.push({event,...stamp(t),t:t-j.start.monotonic_time_ms,
     video_time_ms:emg?null:t-j.start.monotonic_time_ms,source,manually_verified:false});
-  const presets=()=>{previewTrack=new F.Tracker();cal=null;calSamples=[];pickedEMG=null;$('emgInput').value='';};
+  const presets=()=>{previewTrack=new F.Tracker();zoneMode=null;pickedEMG=null;$('emgInput').value='';};
+  $('designVersion').onchange=()=>{
+    const cfg=selected(),sequence=cfg.design_version===C.design_version?plan?.assignments?.[cfg.subject]:assignments[cfg.subject];
+    presets();layout({...cfg,condition:F.orders[(sequence??1)-1][0],trial:1,attempt:1});
+  };
   for(const id of ['condition','trial','attempt','date','session','station'])$(id).onchange=()=>{
     const cfg=selected();
     if(cfg.session!==p.session||cfg.setup_id!==p.setup_id||cfg.date!==p.date)presets();
@@ -82,7 +116,7 @@
   $('subject').onchange=()=>{
     const subject=$('subject').value;
     presets();layout({...p,subject,...(profiles[subject]??{session:day().replaceAll('-','')+'-'+subject}),
-      condition:F.orders[(assignments[subject]??1)-1][0],trial:1,attempt:1});
+      condition:F.orders[(order(subject)??1)-1][0],trial:1,attempt:1});
   };
   $('series').onchange=()=>{
     const map={...assignments},i=+$('series').value;
@@ -128,7 +162,7 @@
       live.addEventListener('ended',()=>{if(stream===opened)interrupted('camera_ended');});
       live.addEventListener('mute',()=>{if(stream===opened)interrupted('camera_muted');});
       live.addEventListener('unmute',()=>{if(stream===opened)status('畫面訊號已恢復，請核對預覽。');});
-      cameraVersion++;presets();lastMedia=null;lastFrame=performance.now();lastCallback=lastFrame;lastPose=null;lastResult=null;rates=[];nextPose=0;poseErrors=0;previewTrack=new F.Tracker();cx.clearRect(0,0,canvas.width,canvas.height);$('cameraIndicator').textContent='相機已連線';
+      presets();lastMedia=null;lastFrame=performance.now();lastCallback=lastFrame;lastPose=null;lastResult=null;rates=[];nextPose=0;poseErrors=0;previewTrack=new F.Tracker();cx.clearRect(0,0,canvas.width,canvas.height);$('cameraIndicator').textContent='相機已連線';
       const schedule=()=>{
         if(stream!==opened)return;
         const callback=(now,meta={})=>{if(stream===opened){lastCallback=performance.now();schedule();frame(now,meta,opened);}};
@@ -147,7 +181,7 @@
   function draw(result,w,h,previewPerson=null){
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
     cx.clearRect(0,0,w,h);
-    const z=F.effectiveZones(zones[station()],w,h);
+    const z=F.effectiveZones(activeZones(),w,h);
     if(z)for(const a of Object.values(z)){cx.strokeStyle='#CAD6E2';cx.lineWidth=3;cx.beginPath();cx.arc(a.x,a.y,a.r,0,2*Math.PI);cx.stroke();}
     const person=result.person??previewPerson;if(!person)return;
     const pts=person.kpts;cx.strokeStyle=result.quality==='valid'?'#9EF4CE':'#FFD49B';cx.lineWidth=Math.max(3,w/200);cx.lineCap='round';
@@ -176,7 +210,7 @@
           say('livePose',r.quality==='valid'?(active?'錄影中 · YOLO 辨識':'YOLO 預覽中'):'YOLO · 骨架僅供預覽（'+r.quality+'）',r.quality==='valid'?'good':'warn');
           $('poseLatency').textContent='推論 '+Math.round(elapsed)+' ms';
           rates.push({t,ok:r.quality==='valid'});rates=rates.filter(x=>x.t>=t-3000);
-          if(r.angle!==null)calSamples.push({t,value:r.angle});calSamples=calSamples.filter(x=>x.t>=t-2400);
+
         }
         if(job&&job===active&&t>=job.start.monotonic_time_ms&&(!job.stop||t<=job.stop.monotonic_time_ms)){
           const offset=t-job.start.monotonic_time_ms;
@@ -201,31 +235,17 @@
     const w=video.videoWidth,h=video.videoHeight,b=video.getBoundingClientRect(),s=Math.min(b.width/w,b.height/h);
     const x=(e.clientX-b.left-(b.width-w*s)/2)/(w*s),y=(e.clientY-b.top-(b.height-h*s)/2)/(h*s);
     if(x<0||x>1||y<0||y>1)return;
-    (zones[station()]??={})[zoneMode]={x,y,r:.065};zoneMode=null;keep('hf047:zones',zones);layout(p);
-    if(Object.keys(zones[station()]).length===3&&!F.effectiveZones(zones[station()],w,h))say('zoneStatus','區域重疊，請重設。','warn');
+    const id=U.roiKeys(p,role)[zoneMode];
+    zones[id]={point:{x,y,r:.065},width:w,height:h,orientation:orientation(),schema_version:'roi-2'};
+    zoneMode=null;keep('hf048:roi',zones);layout(p);
+    const captured=activeZones();
+    if(Object.keys(captured).length===3&&!F.effectiveZones(captured,w,h))say('zoneStatus','區域重疊，請重設。','warn');
   };
-  $('clearZones').onclick=()=>{if(!busy()){delete zones[station()];keep('hf047:zones',zones);layout(p);}};
-  const calInputs=new Map();
-  for(const target of [0,45,90]){
-    const label=document.createElement('label'), input=document.createElement('input'), b=document.createElement('button'), out=document.createElement('small');
-    label.textContent=target+'° 實測';input.type='number';input.min='0';input.max='180';b.textContent='取穩定樣本';b.className='secondary';
-    const row={input};calInputs.set(target,row);b.onclick=()=>{
-      if(busy())return;
-      const samples=calSamples.filter(r=>performance.now()-r.t<2200);
-      const mean=HFAnalysis.mean(samples.map(r=>r.value)),sd=Math.sqrt(HFAnalysis.mean(samples.map(r=>(r.value-mean)**2)));
-      row.value=samples.length>=20&&samples.at(-1).t-samples[0].t>=1850&&sd<=3?
-        {target,actual:HFAnalysis.num(input.value),measured:mean,sd,context:[station(),cameraVersion,video.videoWidth,video.videoHeight].join('/')}:null;
-      out.textContent=row.value?mean.toFixed(1)+'°':'取樣不足或不穩定';
-    };
-    label.append(input,b,out);$('calAngles').append(label);
-  }
-  $('checkCal').onclick=()=>{
-    try{
-      const binding=[station(),cameraVersion,video.videoWidth,video.videoHeight].join('/');
-      const rows=[...calInputs.values()].map(r=>r.value?.context===binding&&r.value.actual===HFAnalysis.num(r.input.value)?r.value:null);
-      if(rows.some(r=>!r))throw Error('三個實測與穩定樣本須完整。');
-      cal={...HFAnalysis.calibration(rows),binding};say('calStatus',(cal.pass?'通過':'未通過')+' · MAE '+cal.mae.toFixed(1)+'°／RMSE '+cal.rmse.toFixed(1)+'°',cal.pass?'good':'warn');
-    }catch(e){say('calStatus',e.message,'warn');}
+  $('clearZones').onclick=()=>{
+    if(busy())return;
+    // The home and drop zones are shared under this setup; only this condition's pick zone is cleared.
+    delete zones[U.roiKeys(p,role).pick];
+    keep('hf048:roi',zones);layout(p);
   };
 
   function recorder(){
@@ -238,14 +258,22 @@
     throw Error('裝置沒有可用的錄影格式。');
   }
   $('start').onclick=async()=>{
-    if(busy()||atRisk()||!F.valid(p)||!emg&&!visibleCamera())return;
+    if(busy()||atRisk()||!F.valid(p)||!formalReady()||!emg&&!visibleCamera())return;
     starting=true;controls();
     try{
-      const cfg={...p}, id=idFor(cfg);
+      if(isFormal()){
+        await S.update('study048/G02/plan',r=>{
+          if(!r?.plan||!U.equal(plan,r.plan))throw Error('研究設定已更新，請重新開啟量測頁。');
+          return {...r,plan:{...r.plan,locked:{...r.plan.locked,[p.subject]:true}}};
+        });
+        plan=(await S.get('study048/G02/plan')).plan;
+      }
+      const cfg=structuredClone(snapshot(p)), id=idFor(cfg);
       if(await S.get(id).catch(()=>null))throw Error('此試次已有原件，請使用新重測編號。');
       if(!emg&&!visibleCamera())throw Error('相機未就緒，請重新啟用。');
-      const job={p:Object.freeze(cfg),id,uuid:crypto.randomUUID(),start:stamp(),events:[],rows:[],chunks:[],flags:new Set(),tracker:new F.Tracker(),
-        zones:structuredClone(zones[station()]??null),width:video.videoWidth||null,height:video.videoHeight||null,cal:cal?.binding===[station(),cameraVersion,video.videoWidth,video.videoHeight].join('/')?cal:null,
+      const start=stamp(),rest=restBefore(cfg,start.wall_observed_ms);
+      const job={p:Object.freeze(cfg),id,uuid:crypto.randomUUID(),start,rest,events:[],rows:[],chunks:[],flags:new Set(),tracker:new F.Tracker(),
+        zones:structuredClone(activeZones()),width:video.videoWidth||null,height:video.videoHeight||null,orientation:orientation(),
         camera:track()?.getSettings()??null,backend:engine?.backend??null,modelHash:engine?.hash??null,emg:pickedEMG};
       if(!emg){
         job.rec=recorder();job.rec.addEventListener('dataavailable',e=>{if(e.data.size)job.chunks.push(e.data);});
@@ -293,21 +321,24 @@
       if(!emg&&!playable)job.flags.add('video_unreadable_or_empty');
       const rows=F.smoothed(job.rows), q=rows.length?F.frameQuality(rows,Math.max(0,rows[0].t),duration):null;
       if(!emg&&(!q||q.flags.length))job.flags.add('pose_reanalysis_candidate');
-      if(!emg&&!job.cal?.pass)job.flags.add(job.cal?'angle_validation_failed':'angle_not_validated');
+      if(reason==='discomfort')job.flags.add('stopped_for_discomfort');
       if(F.eventNames.some(name=>!job.events.some(e=>e.event===name)))job.flags.add('operator_hints_incomplete');
       const files=[], original=job.emg?.file;
       const raw=original?{name:stem+'.'+(original.name.toLowerCase().endsWith('.csv')?'csv':'txt'),data:original}:
         blob?.size?{name:stem+'.'+(ext||'bin'),data:blob}:null;
       if(raw)files.push(raw);
-      const partial=!emg&&(!playable||[...job.flags].some(x=>['camera_ended','camera_muted','camera_stalled','recorder_error','recorder_stop_failed',
+      const partial=reason==='discomfort'||!emg&&(!playable||[...job.flags].some(x=>['camera_ended','camera_muted','camera_stalled','recorder_error','recorder_stop_failed',
         'recorder_final_chunk_timeout','camera_dimensions_changed','backgrounded'].includes(x)));
       const zoneMap=F.effectiveZones(job.zones,job.width,job.height);
       if(!zoneMap&&role==='side')job.flags.add('zones_missing');
-      const meta={kind:'hf_lite_capture',software_version:F.version,research_method:F.method,...cfg,role,view:role,operation_side:F.hand(cfg.subject),
-        run_id:job.uuid,created_utc:new Date().toISOString(),start:job.start,stop:job.stop,duration_ms:duration,width:job.width,height:job.height,
+      const meta={kind:'hf_lite_capture',software_version:F.version,research_method:'hf-lab-sop-formal-v2',...cfg,...U.metadata(cfg,role,new Date().toISOString()),role,view:role,operation_side:F.hand(cfg.subject),
+        run_id:job.uuid,recording_stopped_for_discomfort:reason==='discomfort',stop_reason:reason,rest_before:job.rest,start:job.start,stop:job.stop,duration_ms:duration,width:job.width,height:job.height,
         camera:job.camera,device:navigator.userAgent,mime,raw_name:raw?.name??null,original_filename:original?.name??null,raw_emg_present:!!original,
         emg_processing_ok:job.emg?.processingOK??null,emg_sha256:original?await S.sha256(original):null,playable,partial,zones:job.zones,
-        angle_validation_status:job.cal?.pass?'validated':job.cal?'failed':'not_validated',angle_calibration:job.cal,
+        roi_snapshot:{schema_version:'roi-2',keys:U.roiKeys(cfg,role),width:job.width,height:job.height,orientation:job.orientation,points:job.zones},
+        formal_segment_status:zoneMap&&role==='side'?'ready':role==='side'?'unavailable':'not_applicable',
+        ...U.relative(F.condition(cfg).height,cfg.participant_setup),
+        operator_observation:{status:'unobserved',deviations:reason==='discomfort'?['discomfort']:[],stop_reason:reason==='discomfort'?'discomfort':null},
         capture_quality_flags:[...job.flags],sync_status:'sync_unverified',video_time_basis:'monotonic media frame minus recorder start; compare file PTS in desktop replay',
         backend:job.backend??engine?.backend??null,model_sha256:job.modelHash??engine?.hash??null};
       const anchors=role==='side'?F.eventsFor(rows.filter(f=>f.quality==='valid'&&Number.isFinite(f.shrug_metric)&&!['video_seek_time','frame_index_fps_estimate'].includes(f.timestamp_source)).map(f=>({t:f.t,v:f.shrug_metric})),job.events,'video'):null;
@@ -316,12 +347,13 @@
       files.push(json('meta.json',meta),csv('events.csv',job.events,eventColumns),json('quality.json',{flags:[...job.flags],frame_metrics:q}),
         csv('cycles.csv',cycles,['cycle','start_ms','end_ms','release_event']));
       if(!emg)files.push(csv('frames.csv',rows,frameColumns));
-      const record={id:job.id,name:stem+'.zip',meta,files};
+      const record={id:job.id,name:cfg.design_version+'_'+stem+'.zip',meta,files};
       mount(record,raw);await persist(last);
     }catch(e){say('saveStatus','量測資料整理失敗：'+e.message,'warn');}
     finally{active=null;stopping=false;$('cameraPanel').classList.remove('recording');$('phase').textContent='量測已結束';controls();}
   }
   $('stop').onclick=$('previewStop').onclick=()=>stop();
+  $('stopDiscomfort').onclick=()=>stop('discomfort');
   for(const b of document.querySelectorAll('[data-sync]'))b.onclick=()=>{
     if(!active||stopping||active.events.some(e=>e.event===b.dataset.sync))return;
     note(active,b.dataset.sync,'operator_hint');controls();
@@ -337,7 +369,13 @@
     }
     const item={record,raw,saved,confirmed:!!record.meta.external_copy_operator_confirmed_utc,
       urls:Object.fromEntries(record.files.map(f=>[f.name,URL.createObjectURL(f.data)])),zip:null,preparing:false};
-    last=item;const list=$('individualFiles');list.replaceChildren();
+    last=item;
+    const obs=record.meta.operator_observation??{};
+    $('observationState').value=obs.status??'unobserved';
+    for(const name of ['drops','regrips','missed_target'])$(name).value=obs[name]??'';
+    $('observationNotes').value=obs.notes??'';
+    for(const checkbox of document.querySelectorAll('[data-deviation]'))checkbox.checked=(obs.deviations??[]).includes(checkbox.value);
+    const list=$('individualFiles');list.replaceChildren();
     for(const f of record.files){
       const li=document.createElement('li'), a=document.createElement('a');a.textContent=f.name;a.href=item.urls[f.name];a.download=f.name;
       a.onclick=()=>exportReady(item,true);li.append(a);list.append(li);
@@ -378,6 +416,26 @@
     }
     controls();
   }
+  $('saveObservation').onclick=async()=>{
+    if(!last?.saved||busy())return;
+    const item=last, previous=item.record.meta.operator_observation??{}, choice=$('observationState').value;
+    const counts=Object.fromEntries(['drops','regrips','missed_target'].map(k=>[k,choice==='no_errors'?0:HFAnalysis.num($(k).value)]));
+    if(choice==='observed'&&Object.values(counts).some(n=>!Number.isInteger(n)||n<0||n>999)){
+      say('observationStatus','請逐項填入實際次數（含 0）。','warn');return;
+    }
+    try{
+      await S.update(item.record.id,old=>{
+        if(old?.meta.run_id!==item.record.meta.run_id)throw Error('原始錄製識別已變更。');
+        const deviations=[...document.querySelectorAll('[data-deviation]:checked')].map(el=>el.value);
+        if(previous.stop_reason==='discomfort'&&!deviations.includes('discomfort'))deviations.push('discomfort');
+        const meta={...old.meta,operator_observation:{...previous,...counts,status:choice==='unobserved'?'unobserved':'observed',
+          deviations,notes:$('observationNotes').value.trim(),checked_utc:new Date().toISOString()}};
+        return {...old,meta,files:old.files.map(f=>f.name==='meta.json'?json('meta.json',meta):f)};
+      });
+      const current=await S.get(item.record.id);mount(current,current.files.find(f=>f.name===current.meta.raw_name),true);controls();
+      say('observationStatus','現場紀錄已保存，可重新下載更新後資料包。','good');
+    }catch(e){say('observationStatus',e.message,'warn');}
+  };
   $('download').onclick=()=>{
     const item=last;if(!item)return;
     if(!item.zip){prepareZip(item,true);return;}
@@ -411,9 +469,9 @@
   $('next').onclick=()=>{
     if(busy()||atRisk())return;
     try{
-      const cfg=F.next(p,assignments[p.subject]),different=cfg.condition!==p.condition;
+      const cfg=F.next(p,order(p.subject)),different=cfg.condition!==p.condition;
       layout(cfg);pickedEMG=null;$('emgInput').value='';
-      timer={end:performance.now()+(different?120000:15000),name:different?'條件間休息':'試次間休息'};
+      timer={end:performance.now()+1000*(different?C.condition_rest_s:C.trial_rest_s),name:different?'條件間休息':'試次間休息'};
       status(different?'已切換條件。休息至少 2 分鐘，量測前錄製 10 秒靜坐基線。':'已切換試次。休息至少 15 秒。');
     }catch(e){status(e.message,'warn');}
   };
@@ -421,7 +479,7 @@
     if(busy()||atRisk())return;
     if(p.attempt<99){layout({...p,attempt:p.attempt+1});pickedEMG=null;$('emgInput').value='';status('已建立重測編號。');}
   };
-  $('baseline').onclick=()=>{timer={end:performance.now()+10000,name:'靜坐基線'};status('若需保存基線，請於 FlexVolt 錄製原檔。');};
+  $('baseline').onclick=()=>{timer={end:performance.now()+1000*C.baseline_duration_s,name:'靜坐基線'};status('若需保存基線，請於 FlexVolt 錄製原檔。');};
   $('signal').onclick=async()=>{
     try{
       const e=F.readEMG(await $('emgInput').files[0].text());
@@ -436,6 +494,7 @@
     const cfg={...p},id=idFor(cfg);
     try{
       const known=F.parseName(file.name);
+      if(isFormal()&&!known)throw Error('請使用上方正式試次的 FlexVolt 檔名，才能核對原檔身分。');
       if(known&&(known.role!=='emg'||F.key(known)!==F.key(cfg)))throw Error('檔名屬於另一個試次。');
       let processingOK=false;
       try{processingOK=F.processingCheck(HFAnalysis.parseEMG(await file.text()));}catch{}
@@ -494,11 +553,13 @@
   const list=document.createElement('details');list.innerHTML='<summary>逐一下載原始檔、CSV 與 JSON</summary><ul id="individualFiles"></ul>';
   $('saveStatus').parentElement.append(list);
   $('roleTitle').textContent={front:'正面攝影',side:'側面攝影',emg:'EMG 作業量測'}[role];
-  $('cameraPanel').hidden=emg;$('emgPanel').hidden=!emg;$('zonesBlock').hidden=role!=='side';$('calibrationBlock').hidden=emg;
+  $('cameraPanel').hidden=emg;$('emgPanel').hidden=!emg;$('zonesBlock').hidden=role!=='side';
   $('start').textContent=emg?'開始計時':'開始錄影';$('stop').textContent=emg?'停止計時':'停止錄影';
-  fill('subject',F.people.map(x=>[x,x]));fill('condition',F.conditions.map(c=>[c.id,c.id+' · '+c.height+' cm／'+c.tilt+'°']));
-  fill('trial',Array.from({length:5},(_,i)=>[i+1,'R0'+(i+1)]));fill('attempt',Array.from({length:99},(_,i)=>[i+1,'A'+String(i+1).padStart(2,'0')]));
+  fill('subject',F.people.map(x=>[x,x]));
+  fill('designVersion',[['pilot-v2','補充前測 · pilot-v2'],['formal-v2','正式實驗 · formal-v2'],['pilot-v1','舊高度前測 · pilot-v1']]);
+  fill('trial',Array.from({length:C.trials_per_condition},(_,i)=>[i+1,'R0'+(i+1)]));fill('attempt',Array.from({length:99},(_,i)=>[i+1,'A'+String(i+1).padStart(2,'0')]));
   fill('series',[['','尚未分配'],...F.orders.map((_,i)=>[i+1,'S'+(i+1)])]);
-  layout(read('hf047:last-'+role,{subject:'P1',condition:'C1',trial:1,attempt:1,date:day(),session:day().replaceAll('-','')+'-P1',setup_id:'station-1'}));
+  layout(read('hf048:last-'+role,{subject:'P1',condition:'C1',trial:1,attempt:1,date:day(),session:day().replaceAll('-','')+'-P1',setup_id:'station-1',design_version:C.design_version}));
+  S.get('study048/G02/plan').then(r=>{plan=r?.plan;if(!busy())layout(p);}).catch(e=>status('研究設定讀取失敗：'+e.message,'warn'));
   refresh().catch(e=>say('saveStatus','無法讀取本機紀錄：'+e.message,'warn'));
 })();

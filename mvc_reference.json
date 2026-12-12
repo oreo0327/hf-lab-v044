@@ -1,17 +1,16 @@
 {
-  "version": "mvc-candidates-2026-12-08-1",
-  "status": "historical_candidate_only",
+  "version": "G02-mvc-fixed-2026-12-12-v1",
+  "status": "study_approved_fixed",
   "sources": [
     "2026-11-30",
     "2026-12-08"
   ],
-  "selection_basis": "研究團隊指定之歷史候選值。保留固定選擇，新增匯入資料不會改寫。沒有正式 MVC 放行。",
+  "selection_basis": "研究團隊確認的正式參考值。歷史原檔品質註記保留，比例可能超過 100%。",
   "participants": {
     "P1": {
       "AD": {
         "value_uV": 81.93,
         "date": "2026-12-08",
-        "status": "not_formally_verified",
         "clipping": "not_cleared",
         "flags": [
           "low_response_prior"
@@ -21,7 +20,6 @@
       "UT": {
         "value_uV": 445.02,
         "date": "2026-12-08",
-        "status": "not_formally_verified",
         "clipping": "not_cleared",
         "flags": [
           "historical_quality_review"
@@ -33,7 +31,6 @@
       "AD": {
         "value_uV": 140.73,
         "date": "2026-11-30",
-        "status": "not_formally_verified",
         "clipping": "not_cleared",
         "flags": [
           "between_contraction_difference"
@@ -43,7 +40,6 @@
       "UT": {
         "value_uV": 320.86,
         "date": "2026-11-30",
-        "status": "not_formally_verified",
         "clipping": "intermittent_reported",
         "flags": [
           "intermittent_clip_candidate"
@@ -55,7 +51,6 @@
       "AD": {
         "value_uV": 251.26,
         "date": "2026-12-08",
-        "status": "not_formally_verified",
         "clipping": "not_cleared",
         "flags": [],
         "basis": "研究團隊指定來源"
@@ -63,7 +58,6 @@
       "UT": {
         "value_uV": 368.93,
         "date": "2026-12-08",
-        "status": "not_formally_verified",
         "clipping": "not_cleared",
         "flags": [],
         "basis": "研究團隊指定來源"
@@ -73,7 +67,6 @@
       "AD": {
         "value_uV": 102.75,
         "date": "2026-11-30",
-        "status": "not_formally_verified",
         "clipping": "not_cleared",
         "flags": [],
         "basis": "研究團隊指定來源"
@@ -81,7 +74,6 @@
       "UT": {
         "value_uV": 149.56,
         "date": "2026-11-30",
-        "status": "not_formally_verified",
         "clipping": "not_cleared",
         "flags": [],
         "basis": "研究團隊指定來源"
@@ -91,7 +83,6 @@
       "AD": {
         "value_uV": 196.95,
         "date": "2026-12-08",
-        "status": "not_formally_verified",
         "clipping": "not_cleared",
         "flags": [],
         "basis": "研究團隊指定來源"
@@ -99,7 +90,6 @@
       "UT": {
         "value_uV": 193.21,
         "date": "2026-12-08",
-        "status": "not_formally_verified",
         "clipping": "not_cleared",
         "flags": [],
         "basis": "研究團隊指定來源"
@@ -109,7 +99,6 @@
       "AD": {
         "value_uV": 351.01,
         "date": "2026-11-30",
-        "status": "not_formally_verified",
         "clipping": "not_cleared",
         "flags": [],
         "basis": "研究團隊指定來源"
@@ -117,7 +106,6 @@
       "UT": {
         "value_uV": 658.32,
         "date": "2026-11-30",
-        "status": "not_formally_verified",
         "clipping": "reported",
         "flags": [
           "adc_clipping_in_selected_candidate",
@@ -126,5 +114,9 @@
         "basis": "11/30 候選，12/08 補測截頂較嚴重"
       }
     }
+  },
+  "methods": {
+    "AD": "前舉抵抗",
+    "UT": "側舉負重"
   }
 }

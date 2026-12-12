@@ -1,7 +1,7 @@
 'use strict';
 (()=>{
-  const F=HFLite,S=LabStorage,A=HFAnalysis,$=id=>document.getElementById(id), status=(id,s)=>$(id).textContent=s;
-  const types=['front','side','emg'];
+  const U=HFStudy,X=HFFormal,E=HFFormalExport,F=HFLite,S=LabStorage,A=HFAnalysis,$=id=>document.getElementById(id), status=(id,s)=>$(id).textContent=s;
+  const types=['side','emg','front'],C=U.config;
   let controller=null, roster=[], activeURLs=[];
   const fileName=p=>p.split('/').at(-1), dir=p=>p.slice(0,p.lastIndexOf('/')+1);
   const num=A.num;
@@ -10,7 +10,7 @@
     if(!digestCache.has(file))digestCache.set(file,S.sha256(file));
     return digestCache.get(file);
   }
-  const csv=(name,rows,keys)=>({name,data:new Blob([A.toCSV(rows,keys)],{type:'text/csv;charset=utf-8'})});
+  const csv=(name,rows,keys)=>({name,data:new Blob([A.toCSV(rows,keys)+'\r\n'],{type:'text/csv;charset=utf-8'})});
   const json=(name,value)=>({name,data:new Blob([JSON.stringify(value,null,2)],{type:'application/json'})});
   const nameRole=x=>({front:'正面',side:'側面',emg:'EMG'})[x]??x;
   const labels=a=>a.map(x=>[x,x]);
@@ -42,17 +42,28 @@
     roster=(await Promise.all(ids.map(id=>S.get(id)))).filter(r=>r?.files?.length&&(r.meta?.kind==='hf_lite_capture'||r.meta?.config?.view));
     status('historyStatus','已找到 '+roster.length+' 筆可讀取的本機量測。'); history();
   }
+  function captureVersion(meta,p,role){
+    if(meta.schema_version===C.schema_version){
+      if(U.identityOK(meta,role))return p;
+      return {...p,design_version:'unconfirmed',height_cm:num(meta.height_cm),tilt_deg:num(meta.tilt_deg),identity_unconfirmed:true};
+    }
+    const old=U.conditions('pilot-v1').find(c=>c.id===p.condition);
+    const height=num(meta.height_cm??meta.config?.height_cm),tilt=num(meta.tilt_deg??meta.config?.tilt_deg??meta.config?.tilt);
+    const known=/^v?0\.4\.7(?:\.[123])?(?: Lite)?$/.test(meta.software_version??'');
+    const knownOld=old&&((height===old.height&&tilt===old.tilt)||known&&(height===null||height===old.height)&&(tilt===null||tilt===old.tilt));
+    return {...p,design_version:knownOld?'pilot-v1':'unconfirmed',height_cm:height??(knownOld?old.height:null),tilt_deg:tilt??(knownOld?old.tilt:null)};
+  }
   function identity(meta){
     if(meta.kind==='hf_lite_capture'&&F.roles.includes(meta.role)&&F.valid(meta)){
       if(meta.operation_side!==F.hand(meta.subject))throw Error('操作側與受測者不符');
-      return {role:meta.role,p:meta,legacy:false};
+      return {role:meta.role,p:captureVersion(meta,meta,meta.role),legacy:false};
     }
     const c=meta.config??meta;
     if((meta.measurement_mode??c.measurement_mode)!=='formal'||!['side','front','emg'].includes(c.view??(meta.kind==='emg_binding'?'emg':'')))return null;
     const role=c.view??'emg', p={...c,trial:+c.trial,attempt:+c.attempt,setup_id:'legacy-unverified'};
     if(!F.valid(p)||!role)return null;
     if((c.side??c.hand)!==F.hand(c.subject))throw Error('舊版操作側與受測者不符');
-    return {p,role,legacy:true};
+    return {p:captureVersion(meta,p,role),role,legacy:true};
   }
   function byFilter(record){
     let x;try{x=identity(record.meta);}catch{return false;}
@@ -137,7 +148,7 @@
       const n=F.parseName(meta.raw_name);
       if(n&&(F.key(n)!==F.key(p)||n.role!==role))throw Error('原件檔名和量測識別不同');
     }
-    return {p,role,meta:normalized,rows:frame?poses(await frame.text(),normalized,legacy):[],
+    return {p,role,meta:normalized,independentOnly:!!p.identity_unconfirmed,rows:frame?poses(await frame.text(),normalized,legacy):[],
       events:marks?events(await marks.text(),legacy):[], raw:original,rawHash,label,cfg};
   }
   async function unpack(file,depth,out,loose,issues,signal,prefix=file.name){
@@ -150,7 +161,7 @@
     }
     if(depth>2)throw Error('ZIP 巢狀層數超出上限');
     const entries=new Map();
-    for(const e of await S.openZip(file,{maxEntries:4000,maxEntryBytes:180e6,maxBytes:360e6,signal})){
+    for(const e of await S.openZip(file,{maxEntries:4000,maxEntryBytes:180e6,maxBytes:360e6,verifyStored:true,signal})){
       signal.throwIfAborted();
       if(entries.has(e.name))throw Error('同一 ZIP 路徑重複');
       entries.set(e.name,await e.read());
@@ -204,7 +215,11 @@
     }
     for(const g of groups.values())for(const role of types){
       const options=g.inputs[role].filter(r=>r.raw||role!=='emg'&&r.rows.length);
-      if(!options.length)continue;
+      if(!options.length){
+        const timer=g.inputs[role];
+        if(timer.length===1&&!timer[0].independentOnly)g[role]=timer[0];
+        continue;
+      }
       const distinct=new Map();
       for(const r of options){
         const fingerprint=[r.meta.run_id??'',r.rawHash??r.label].join('/');
@@ -245,26 +260,42 @@
     const cols=[...new Set(rows.flatMap(r=>Object.keys(r)))];
     return cols.length?cols:['t','video_time_ms','angle_deg','quality'];
   }
+  function historical(group,mvc){
+    const out=F.analyze(group,mvc,null),p=group.p;
+    const version=p.design_version??'unconfirmed',stage=C.designs[version]?.experiment_stage??'unconfirmed';
+    for(const r of [out.summary,...out.cycles,...out.independentEMG,...out.independentPose,...out.poseFrames])
+      Object.assign(r,{design_version:version,experiment_stage:stage,session_id:p.session});
+    if(version==='unconfirmed')out.summary.flags=F.joinFlags(out.summary.flags,'design_version_unconfirmed');
+    return out;
+  }
   const fitCandidate=r=>r.sync?.status==='candidate_pass'&&r.summary.cycles===2;
-  const rank=r=>[r.summary.status==='auto_quality_pass'?1:0,fitCandidate(r)?1:0,
+  const rank=r=>[Object.values(X.metricMap).filter(([,k])=>r.summary[k]).length,
+    r.summary.side_emg_sync_pass?1:0,r.summary.front_emg_sync_pass?1:0,r.summary.side_segment_pass?1:0,
+    r.summary.status==='auto_quality_pass'?1:0,fitCandidate(r)?1:0,
     r.cycles.filter(c=>c.interval_method==='yolo_wrist_roi'&&!c.flags).length,r.summary.cycles,
     r.independentPose.reduce((n,p)=>n+p.valid_frames,0),-r.summary.flags.split('|').filter(Boolean).length];
   const improves=(candidate,current)=>{
     const a=rank(candidate),b=rank(current);
     return a.findIndex((x,i)=>x!==b[i])>=0&&a[a.findIndex((x,i)=>x!==b[i])]>b[a.findIndex((x,i)=>x!==b[i])];
   };
-  const needsReplay=(result,record,role)=>record?.raw&&(!record.rows.length||!result.sync||result.sync.status!=='candidate_pass'||
+  const needsReplay=(result,record,role)=>record?.raw&&(!record.rows.length||!result.sync||!(result.sync[role+'_emg_sync_pass']??(result.sync.status==='candidate_pass'))||
     result.summary.flags.includes(role+'_')||role==='side'&&result.summary.cycles!==2);
   async function evaluate(g,mvc,proof,zoneProfile,issues,signal,eng,replayed){
-    if(g.emg&&!g.emg.signal){
+    if(g.emg?.raw&&!g.emg.signal){
       try{
         g.emg.signal=F.readEMG(await g.emg.raw.text());
         if(!g.emg.events.length&&g.emg.timers?.length===1&&!eventConflict([g.emg,...g.emg.timers]))g.emg.events=g.emg.timers[0].events;
       }catch(e){issues.push({scope:g.id,flags:'emg_format_unverified',detail:e.message});g.emg=null;}
     }
-    if(g.side&&!g.side.meta.zones&&zoneProfile?.setup_id===g.side.meta.setup_id)
+    if(g.side&&!g.side.meta.schema_version&&!g.side.meta.zones&&zoneProfile?.setup_id===g.side.meta.setup_id)
       g.side={...g.side,meta:{...g.side.meta,zones:zoneProfile.zones}};
-    g.eventConflict ||= eventConflict(types.map(role=>g[role]).filter(Boolean));
+    g.p=g.side?.p??g.emg?.p??g.front?.p??g.p;
+    const formal=g.p.design_version==='formal-v2';
+    if(formal){
+      const conflict=r=>g[r].meta.setup_id!==g.emg.meta.setup_id||eventConflict([g[r],g.emg]);
+      g.sideEmgConflict=!!g.side&&!!g.emg&&conflict('side');
+      g.frontEmgConflict=!!g.front&&!!g.emg&&conflict('front');
+    }else g.eventConflict ||= eventConflict(types.map(role=>g[role]).filter(Boolean));
     const available=types.filter(role=>g[role]);
     if(g.eventConflict&&available.length>1){
       issues.push({scope:g.id,flags:'recording_event_conflict',detail:'來源量測識別不同或來源時段相隔，分開列出獨立錄製。'});
@@ -275,7 +306,8 @@
       }
       return independent;
     }
-    let result=F.analyze(g,mvc,proof), candidates={...g};
+    const analyze=x=>formal?X.analyze(x,mvc):historical(x,mvc);
+    let result=analyze(g), candidates={...g};
     if(!$('replay').checked||!result.summary.needs_reanalysis)return [result];
     for(const role of ['side','front']){
       const input=g[role];
@@ -288,89 +320,142 @@
           '重新辨識 '+F.key(g.p)+' '+nameRole(role)+' · '+Math.round(frac*100)+'% · '+n+' 幀')});
         const traceGroup=g.independentOnly?'/independent-'+input.rawHash.slice(0,12):'';
         const traces=csv(F.scope(g.p)+traceGroup+'/'+role+'/frames_reanalyzed.csv',out.rows,sampleFields(out.rows));
-        const withReplay={...input,rows:out.rows,poseSource:'desktop_replay',meta:{...input.meta,width:out.width,height:out.height,duration_ms:out.duration,model_sha256:out.model_sha256}};
-        candidates[role]=withReplay;replayed.push(traces);
+        const savedROI=input.meta.roi_snapshot;
+        const zones=!savedROI||savedROI.width===out.width&&savedROI.height===out.height?input.meta.zones:null;
+        const withReplay={...input,rows:out.rows,poseSource:'desktop_replay',meta:{...input.meta,zones,width:out.width,height:out.height,duration_ms:out.duration,model_sha256:out.model_sha256}};
+        candidates={...candidates,[role]:withReplay};replayed.push(traces);
+        const recalculated=analyze(candidates);
+        if(improves(recalculated,result)){
+          result=recalculated;result.summary.pose_source='desktop_replay';
+          for(const c of result.cycles)c.pose_source='desktop_replay';
+          issues.push({scope:g.id,flags:'replay_used',detail:role});
+        }else{
+          candidates={...candidates,[role]:input};
+          issues.push({scope:g.id,flags:'replay_checked_original_retained',detail:role});
+        }
       }catch(e){signal.throwIfAborted();issues.push({scope:g.id,flags:role+'_replay_failed',detail:e.message});}
-    }
-    if(candidates.side!==g.side||candidates.front!==g.front){
-      const recalculated=F.analyze(candidates,mvc,proof);
-      const chosen=improves(recalculated,result);
-      issues.push({scope:g.id,flags:chosen?'replay_used':'replay_checked_original_retained',
-        detail:'即時 '+result.summary.status+'／'+result.summary.flags+' → 重分析 '+recalculated.summary.status+'／'+recalculated.summary.flags});
-      result=chosen?recalculated:result;
-      result.summary.pose_source=chosen?'desktop_replay':'live_or_prior';
-      for(const c of result.cycles)c.pose_source=result.summary.pose_source;
     }
     return [result];
   }
-  const scopes={all:'全部可分析資料（保留品質標記）',validated:'通過品質驗證的資料',sensitivity:'品質敏感度分析'};
-  const conditionFields=['participant_id','condition_id','height_cm','tilt_deg','n_trials','planned_trials','analysis_scope','exploratory_MVC','flags',
-    ...F.conditionMetrics.flatMap(k=>[k,k+'_n_trials',k+'_attempt_ids'])];
   const headers=(required,rows)=>[...new Set([...required,...rows.flatMap(r=>Object.keys(r))])];
-  function sensitivity(all,validated){
-    const key=r=>r.participant_id+'/'+r.condition_id;
-    const checked=new Map(validated.map(r=>[key(r),r]));
-    return all.flatMap(r=>F.conditionMetrics.filter(k=>Number.isFinite(r[k])||Number.isFinite(checked.get(key(r))?.[k])).map(metric=>{
-      const match=checked.get(key(r)),a=r[metric],v=match?.[metric]??null;
-      return {participant_id:r.participant_id,condition_id:r.condition_id,metric,all_value:a,validated_value:v,
-        validated_minus_all:Number.isFinite(a)&&Number.isFinite(v)?v-a:null,
-        all_n_trials:r[metric+'_n_trials'],validated_n_trials:match?.[metric+'_n_trials']??0};
-    }));
+  const seriesHeader=A.toCSV([],E.seriesFields)+'\r\n';
+  function timelineParts(result){
+    const parts={emg:null,pose:null,both:null}, emg=[],pose=[];
+    for(const row of X.series(result))(row.device_role==='emg'?emg:pose).push(row);
+    const body=rows=>{
+      if(!rows.length)return null;
+      const value=A.toCSV(rows,E.seriesFields);
+      return new Blob([value.slice(value.indexOf('\n')+1),'\r\n'],{type:'text/csv;charset=utf-8'});
+    };
+    parts.emg=body(emg);parts.pose=body(pose);
+    return parts;
+  }
+  function discrepancy(all,qualified){
+    const kept=new Map(qualified.summaries.map(r=>[r.ID+'/'+r.Condition,r]));
+    return all.filter(r=>r.DesignVersion===C.design_version).map(r=>{
+      const v=kept.get(r.ID+'/'+r.Condition), out={...r,formal_policy:v?.QualityPolicyVersion??null};
+      for(const m of ['AD','UT']){
+        out[m+'_formal_mean_uV']=v?.[m+'_mean_uV']??null;
+        out[m+'_formal_minus_available_uV']=Number.isFinite(out[m+'_formal_mean_uV'])&&Number.isFinite(r[m+'_available_mean_uV'])?
+          out[m+'_formal_mean_uV']-r[m+'_available_mean_uV']:null;
+      }
+      return out;
+    });
   }
   let exported;
   function renderExports(){
     if(!exported)return;
-    const {files,all,validated,sensitive,trials,cycles,flagged,replayed}=exported, mode=$('analysisScope').value;
-    const main=mode==='validated'?validated:all,extras=[csv('RStudio_subject_condition.csv',main,conditionFields),...files];
+    const {files,all,qualified,sensitive,trials,cycles,flagged,replayed}=exported, mode=$('analysisScope').value;
     const host=$('exports');host.replaceChildren();
     const create=button(host,'下載分析 ZIP',async()=>{
       create.disabled=true;
       try{
-        const anchor=link(host,'HF_Lab_Lite_analysis.zip',await S.zip([...extras,...replayed]));
+        const anchor=link(host,'HF_Lab_G02_analysis.zip',await S.zip([...files,...replayed]));
         anchor.click();
       }catch(e){status('batchStatus','封裝失敗，可個別下載：'+e.message);}
       finally{create.disabled=false;}
     });
-    for(const f of extras)link(host,f.name,f.data);
+    for(const f of files)link(host,f.name,f.data);
     if(mode==='sensitivity'){
-      const comparable=sensitive.filter(r=>Number.isFinite(r.validated_minus_all));
-      grid($('results'),[['受測者',r=>r.participant_id],['條件',r=>r.condition_id],['指標',r=>r.metric],
-        ['全部／試次數',r=>r.all_value===null?'NA':r.all_value.toFixed(2)+'／'+r.all_n_trials],
-        ['驗證／試次數',r=>r.validated_value===null?'NA':r.validated_value.toFixed(2)+'／'+r.validated_n_trials],
-        ['驗證減全部',r=>r.validated_minus_all?.toFixed(2)]],sensitive);
-      status('resultsSummary',scopes[mode]+'。'+comparable.length+' 個受測者條件指標有成對數值可比較。'+flagged.length+' 筆清冊項目。');
+      grid($('results'),[['受測者',r=>r.ID],['條件',r=>r.Condition],['AD 可取得／正式 µV',r=>[r.AD_available_mean_uV,r.AD_formal_mean_uV].map(x=>x?.toFixed(2)??'NA').join('／')],
+        ['UT 可取得／正式 µV',r=>[r.UT_available_mean_uV,r.UT_formal_mean_uV].map(x=>x?.toFixed(2)??'NA').join('／')]],sensitive);
+      status('resultsSummary',sensitive.length+' 筆可取得結果與正式結果比較。');
       return create;
     }
-    const view=mode==='validated'?trials.filter(t=>t.status==='auto_quality_pass'):trials;
-    grid($('results'),[['試次',r=>r.trial_id],['貼片',r=>r.session],['影像候選',r=>r.cycles],['EMG 候選',r=>r.emg_candidate_intervals],
-      ['品質',r=>r.status==='auto_quality_pass'?'✓ 通過':'⚠ 有品質標記']],view);
-    status('resultsSummary',scopes[mode]+'。'+view.length+' 筆試次／獨立錄製，'+main.length+' 筆受測者條件摘要，'+
-      cycles.length+' 筆候選區間。'+flagged.length+' 筆清冊項目。候選 %MVC 為探索性數值。');
+    const formal=mode==='formal';
+    if(formal){
+      grid($('results'),[['受測者',r=>r.ID],['配置',r=>r.Condition],['原檔／匯入／分析',r=>[r.RecordedTrials,r.ImportedTrials,r.AnalyzedTrials].join('／')],
+        ['AD／UT 試次',r=>r.AD_ValidTrials+'／'+r.UT_ValidTrials],['角度／時間／共同配對',r=>[r.Angle_ValidTrials,r.Time_ValidTrials,r.Paired_ValidTrials].join('／')]],qualified.summaries);
+    }else grid($('results'),[['版本',r=>r.design_version],['試次',r=>r.trial_id],['貼片',r=>r.session],['候選取放',r=>r.cycles],
+      ['側面同步',r=>r.side_emg_sync_pass?'✓ 已建立':'—'],['正式分析',r=>r.status==='formal_metric_available'?'✓ 有合格指標':'僅保留可取得資料']],trials);
+    status('resultsSummary',(formal?'正式 formal-v2':'全部可取得資料')+' · '+(formal?qualified.summaries.length+' 筆受測者條件':
+      trials.length+' 筆嘗試／獨立錄製，'+all.length+' 筆探索性條件')+'。'+cycles.length+' 筆取放，'+flagged.length+' 筆清冊項目。'+
+      (qualified.versions.length>1?' 本批品質版本：'+qualified.versions.join('、')+'。':'')+
+      (!qualified.selectedTimeline.size?' 目前無可用的正式同步共同時間軸。':''));
     return create;
   }
-  function exportFiles(results,issues,replayed,inventory){
+  function exportFiles(results,issues,replayed,inventory,mvc){
     const cycles=results.flatMap(g=>g.cycles),trials=results.map(g=>g.summary);
-    const emg=results.flatMap(g=>g.independentEMG),pose=results.flatMap(g=>g.independentPose),frames=results.flatMap(g=>g.poseFrames);
-    const all=F.aggregate(trials,false,issues),validated=F.aggregate(trials,true),sensitive=sensitivity(all,validated);
-    const flagged=[...issues,...trials.filter(r=>r.flags).map(r=>({scope:[r.date,r.session,r.trial_id].join('/'),flags:r.flags,
-      detail:r.needs_reanalysis?'重分析／原檔請見配對清冊':'品質及來源請見各分析表'})),
-      ...emg.filter(r=>r.flags).map(r=>({scope:[r.date,r.session,r.trial_id].join('/'),flags:r.flags,
-        detail:[r.interval_method,r.start_ms,r.end_ms,r.source_file].join(' · ')}))];
-    const files=[
-      csv('all_cycles.csv',cycles,headers([...F.identifiers,'cycle','source_role','interval_method','time_basis','flags'],cycles)),
-      csv('all_trials.csv',trials,headers([...F.identifiers,'analysis_unit','status','flags',...F.conditionMetrics],trials)),
-      csv('independent_EMG.csv',emg,headers([...F.identifiers,'source_role','source_file','interval_method','time_basis','start_ms','end_ms',
-        'AD_raw_mean_abs_uV','UT_raw_mean_abs_uV','AD_processed_mean_uV','UT_processed_mean_uV','AD_candidate_pctMVC','UT_candidate_pctMVC','flags'],emg)),
-      csv('independent_pose.csv',pose,headers([...F.identifiers,'source_role','source_file','interval_method','time_basis','angle_type','mean_deg','max_deg','valid_pct','flags'],pose)),
-      csv('independent_pose_frames.csv',frames,headers([...F.identifiers,'source_role','source_file','time_basis','t_ms','video_time_ms','frame_quality','angle_deg','angle_smoothed_deg'],frames)),
-      csv('RStudio_subject_condition_all.csv',all,conditionFields),
-      csv('RStudio_subject_condition_validated.csv',validated,conditionFields),
-      csv('quality_sensitivity.csv',sensitive,['participant_id','condition_id','metric','all_value','validated_value','validated_minus_all','all_n_trials','validated_n_trials']),
-      csv('quality_issues.csv',flagged,['scope','flags','detail']),
-      csv('file_manifest.csv',inventory,['scope','role','source','sha256','has_raw']),
-      json('sync_and_segments.json',results.map(r=>({trial_id:r.summary.trial_id,date:r.summary.date,session:r.summary.session,sync:r.sync,events:r.segment_events})))
-    ];
-    exported={files,all,validated,sensitive,trials,cycles,flagged,replayed};
+    const emg=results.flatMap(g=>g.independentEMG),pose=results.flatMap(g=>g.independentPose),frames=results.flatMap(g=>g.poseFrames),D=E.fields;
+    const selected=$('qualityVersion').value.trim();
+    const qualified=E.qualified(results,selected),all=E.available(results),sensitive=discrepancy(all,qualified);
+    const flagged=[...issues,...trials.filter(r=>r.flags).map(r=>({scope:[r.design_version,r.date,r.session,r.trial_id].join('/'),
+      flags:r.flags,detail:r.needs_reanalysis?'重分析或核對原檔':'查閱試次與指標旗標'})),
+      ...qualified.issues.map(x=>({scope:'formal-v2',flags:x.code,detail:x.detail}))];
+    const setups=[...new Map(results.filter(r=>r.participantSetup).map(r=>{
+      const s=r.participantSetup;
+      return [[r.summary.design_version,s.participant_id,s.setup_timestamp].join('/'),{...s,design_version:r.summary.design_version,
+        williams_sequence:r.summary.williams_sequence,...U.relative(null,s)}];
+    })).values()];
+    const attempted=trials.map(r=>({...r,selected_metrics:qualified.selectedByTrial.get(r)?.join('|')??null}));
+    const excluded=trials.filter(r=>r.design_version==='formal-v2').flatMap(r=>Object.entries(X.metricMap).flatMap(([metric,[,gate]])=>
+      qualified.selectedByTrial.get(r)?.includes(metric)?[]:[{design_version:r.design_version,participant_id:r.participant_id,condition_id:r.condition_id,
+        trial_id:r.trial_id,session_id:r.session_id,attempt_id:r.attempt_id,metric,reason:r[gate]?
+          'not_selected_earlier_attempt_or_scope':r[metric.slice(0,2)+'_exclusion_reason']??(r.flags||'quality_failed')}]));
+    const table=[],file=[],add=(name,rows,req=[])=>{const k=headers(req,rows);table.push([name,k]);file.push(csv(name,rows,k));};
+    add('participant_setup.csv',setups,['participant_id','dominant_hand','desk_height_cm','seat_height_cm','elbow_height_cm','acromion_height_cm','reach_distance_cm',
+      'footrest_used','seat_setup_confirmed','setup_timestamp','setup_notes','elbow_desk_difference_cm','design_version','williams_sequence']);
+    add('mvc_reference.csv',E.references(mvc),['participant_id','muscle','reference_uV','date','reference_version','flags','method']);
+    add('condition_definitions.csv',E.definitions());
+    add('report_settings.csv',[{study_id:C.study_id,design_version:C.design_version,app_version:C.app_version,
+      alpha:C.report.alpha,minimum_complete_subjects:C.report.minimum_complete_subjects,participant_count:C.participant_count,
+      planned_trials:C.trials_per_condition,primary_time:C.report.primary_time,policy_version:qualified.policy?.version??null,
+      minimum_valid_trials:qualified.policy?.minimum_valid_trials??null}]);
+    const anchors=[...qualified.selectedTimeline].flatMap(r=>(r.sync.side_emg_sync.emg_events??[]).map((x,i)=>({
+      design_version:r.summary.design_version,session_id:r.summary.session_id,date:r.summary.date,trial_id:r.summary.trial_id,
+      attempt_id:r.summary.attempt_id,event:F.eventNames[i],mapped_time_ms:x.t})));
+    add('sync_events.csv',anchors,['design_version','session_id','date','trial_id','attempt_id','event','mapped_time_ms']);
+    add('recording_manifest.csv',inventory,['design_version','scope','device_role','source','sha256','has_raw','created_utc']);
+    add('trial_attempts.csv',attempted,[...F.identifiers,'design_version','attempt_id','selected_metrics','recorded_trials','imported_trials','analyzed_trials']);
+    add('all_cycles.csv',cycles,[...F.identifiers,'design_version','cycle_id','duration_s','AD_mean_uV','UT_mean_uV','AD_pctMVC','UT_pctMVC','flags']);
+    add('all_trials.csv',trials,[...F.identifiers,'design_version','AD_analysis_eligible','UT_analysis_eligible','side_angle_analysis_eligible','time_analysis_eligible','flags']);
+    add('quality_flags.csv',flagged,['scope','flags','detail']);
+    add('exclusion_log.csv',excluded,['design_version','participant_id','condition_id','trial_id','session_id','attempt_id','metric','reason']);
+    add('independent_EMG.csv',emg,[...F.identifiers,'design_version','interval_method','source_file','time_basis','AD_processed_mean_uV','UT_processed_mean_uV','flags']);
+    add('independent_pose.csv',pose,[...F.identifiers,'design_version','source_role','interval_method','mean_deg','max_deg','flags']);
+    add('independent_pose_frames.csv',frames,[...F.identifiers,'design_version','source_role','t_ms','angle_deg','frame_quality']);
+    add('RStudio_formal_subject_condition.csv',qualified.summaries,D);
+    add('RStudio_formal_trials.csv',qualified.formalTrials,[...F.identifiers,'design_version','AD_pctMVC','UT_pctMVC','SideAngle','PickingTime','selected_metrics']);
+    add('RStudio_formal_cycles.csv',qualified.formalCycles,[...F.identifiers,'design_version','cycle_id','AD_pctMVC','UT_pctMVC','side_max_angle_deg','duration_s','selected_metrics']);
+    add('RStudio_available_subject_condition.csv',all,['DesignVersion','ExperimentStage','ID','Condition','Height','Tilt','Session','Date']);
+    add('RStudio_paired_angle_emg.csv',qualified.paired,[...F.identifiers,'design_version','session_id','attempt_id','cycle_id','muscle','pctMVC','side_angle_deg','quality_pass']);
+    add('quality_sensitivity.csv',sensitive,['ID','Condition','AD_available_mean_uV','AD_formal_mean_uV','UT_available_mean_uV','UT_formal_mean_uV']);
+    add('quality_issues.csv',flagged,['scope','flags','detail']);
+    const parts=[...qualified.selectedTimeline].map(r=>r.timelineParts).filter(Boolean);
+    for(const [name,blobs] of [['synchronized_EMG.csv',parts.map(x=>x.emg)],['synchronized_pose.csv',parts.map(x=>x.pose)],
+      ['synchronized_timeseries.csv',parts.flatMap(x=>[x.emg,x.pose])]]){
+      table.push([name,E.seriesFields]);
+      file.push({name,data:new Blob([seriesHeader,...blobs.filter(Boolean)],{type:'text/csv;charset=utf-8'})});
+    }
+    add('data_dictionary.csv',E.dictionary(Object.fromEntries(table)),['table','field','unit','definition','missing','schema_version']);
+    file.push(json('study_config.json',{...C,quality_policy:qualified.policy,mvc_reference_version:mvc?.version??null}),
+      json('sync_and_segments.json',results.map(r=>({trial_id:r.summary.trial_id,design_version:r.summary.design_version,date:r.summary.date,
+        session:r.summary.session,sync:r.sync,events:r.segment_events}))),
+      json('analysis_summary.json',{app_version:C.app_version,study_id:C.study_id,design_version:C.design_version,quality_policy_version:qualified.policy?.version??null,
+        attempted:trials.length,recordings:inventory.length,formal_conditions:qualified.summaries.length,formal_cycles:qualified.formalCycles.length,
+        formal_paired_cycles:qualified.paired.length,synchronized_qualified_attempts:parts.length,quality_issues:flagged.length,
+        setup_notices:qualified.issues}));
+    exported={files:file,all,qualified,sensitive,trials,cycles,flagged,replayed};
     return renderExports();
   }
   $('analysisScope').onchange=renderExports;
@@ -392,10 +477,9 @@
         try{return JSON.parse(await file.text());}
         catch(e){issues.push({scope:'',flags:flag,detail:file.name+' · JSON 無法讀取：'+e.message});return null;}
       };
-      const proof=await readFile('proof','protocol_not_validated'),zoneProfile=await readFile('zonesFile','zones_invalid');
-      if(proof&&!F.assessedProof(proof))issues.push({scope:'',flags:'protocol_not_validated',detail:'前測證據格式或門檻未達'});
-      const mvc=await fetch('mvc_reference.json?v=0473').then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json();})
-        .catch(e=>{issues.push({scope:'',flags:'mvc_candidates_missing',detail:e.message});return null;});
+      const zoneProfile=await readFile('zonesFile','zones_invalid');
+      const mvc=await fetch('mvc_reference.json?v=048').then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json();})
+        .catch(e=>{issues.push({scope:'',flags:'mvc_reference_missing',detail:e.message});return null;});
       try{await local();}catch(e){issues.push({scope:'',flags:'local_storage_unavailable',detail:e.message});roster=[];}
       for(const r of roster){
         try{
@@ -410,24 +494,39 @@
       }
       for(const r of loose){
         signal.throwIfAborted();
-        const p={...r.parsed,date:$('looseDate').value||null,session:$('looseSession').value.trim()||null,setup_id:$('looseSetup').value.trim()||'unverified'};
-        const independentOnly=!F.valid(p);
+        const p={...r.parsed,date:$('looseDate').value||null,session:$('looseSession').value.trim()||null,setup_id:$('looseSetup').value.trim()||'unverified',design_version:$('looseDesign').value};
+        const timer=p.design_version===C.design_version&&p.role==='emg'?out.filter(x=>x.role==='emg'&&!x.raw&&U.identityOK(x.meta,'emg')&&
+          F.scope(x.p)===F.scope(p)&&x.p.setup_id===p.setup_id):[];
+        const binding=timer.length===1?timer[0]:null;
+        const independentOnly=!F.valid(p)||p.design_version==='unconfirmed'||p.design_version===C.design_version&&!binding;
         if(independentOnly)issues.push({scope:F.key(p),flags:'loose_scope_missing',detail:r.label+' · 日期／貼片未核對，僅獨立分析。'});
         const rawHash=await digest(r.file);
         const previous=out.find(x=>F.scope(x.p)===F.scope(p)&&x.role===p.role&&x.rawHash===rawHash);
         if(previous)continue;
-        const item={p,role:p.role,rows:[],events:[],raw:r.file,rawHash,label:r.label,parsed:r.parsed,independentOnly,
-          meta:{...p,kind:'hf_lite_capture',operation_side:F.hand(p.subject),role:p.role,angle_validation_status:'not_validated'}};
+        const item={p:binding?.p??p,role:p.role,rows:[],events:binding?.events??[],raw:r.file,rawHash,label:r.label,
+          parsed:binding?null:r.parsed,independentOnly,meta:binding?.meta??{...p,kind:'hf_lite_capture',operation_side:F.hand(p.subject),role:p.role}};
         out.push(item);
       }
       const groups=groupRecords(out,issues),results=[];
       for(const [i,g] of groups.entries()){
         signal.throwIfAborted();status('batchStatus','核對試次 '+(i+1)+'／'+groups.length+' · '+F.key(g.p));
         if(g.emg?.parsed&&!g.independentOnly&&!g.eventConflict)try{await importToLocal(g.emg);}catch(e){issues.push({scope:g.id,flags:'emg_import_not_saved',detail:e.message});}
-        try{results.push(...await evaluate(g,mvc,proof,zoneProfile,issues,signal,engine,replayed));}
+        try{
+          const batch=await evaluate(g,mvc,null,zoneProfile,issues,signal,engine,replayed);
+          for(const r of batch){
+            if(r.timeline){r.timelineParts=timelineParts(r);r.timeline=null;}
+            results.push(r);
+          }
+          if(g.emg)delete g.emg.signal;
+        }
         catch(e){signal.throwIfAborted();issues.push({scope:g.id,flags:'analysis_error',detail:e.message});}
       }
-      const downloadButton=exportFiles(results,issues,replayed,out.map(r=>({scope:F.scope(r.p),role:r.role,source:r.label,sha256:r.rawHash,has_raw:!!r.raw})));
+      const downloadButton=exportFiles(results,issues,replayed,out.map(r=>({scope:F.scope(r.p),role:r.role,device_role:r.role,source:r.label,sha256:r.rawHash,has_raw:!!r.raw,
+        design_version:r.p.design_version,participant_id:r.p.subject,session_id:r.p.session,condition_id:r.p.condition,
+        trial_id:F.key(r.p),created_utc:r.meta.created_utc??null,height_cm:F.condition(r.p)?.height,tilt_deg:F.condition(r.p)?.tilt,
+        observation_status:r.meta.operator_observation?.status??null,observation_drops:r.meta.operator_observation?.drops??null,
+        observation_regrips:r.meta.operator_observation?.regrips??null,observation_missed_target:r.meta.operator_observation?.missed_target??null,
+        observation_deviations:r.meta.operator_observation?.deviations??null,stop_reason:r.meta.stop_reason??null})),mvc);
       status('batchStatus','完成。本次未變更相機或肌電原件。');
       if(download&&input.length+out.length)await downloadButton.onclick();
     }catch(e){status('batchStatus',signal.aborted?'已停止。原檔及已完成的本機匯入仍保留。':e.message);}

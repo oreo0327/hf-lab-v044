@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>研究與工作站設定｜HF Lab v0.4.8</title><link rel="stylesheet" href="lite.css?v=048">
+<script defer src="study-config.js?v=048"></script><script defer src="core.js?v=048"></script><script defer src="auto.js?v=048"></script>
+<script defer src="analysis.js?v=048"></script><script defer src="formal.js?v=048"></script><script defer src="quality043.js?v=048"></script>
+<script defer src="storage.js?v=048"></script><script defer src="lite-core.js?v=048"></script><script defer src="study-setup.js?v=048"></script></head>
+<body><header class="mast"><a href="index.html" class="logo">HF Lab <small>v0.4.8</small></a></header>
+<main><h1>研究與工作站設定</h1><p id="setupStatus" role="status"></p>
+<section><h2>正式研究設定</h2><p>完成新高度補充前測後，由研究團隊確認同一取料距離、截頂上限與每配置最低有效完整試次數。</p>
+<form id="qualityForm"><div class="inputs"><label>品質版本<input name="version" required maxlength="40" placeholder="例如 Q1"></label>
+<label>共同取料距離（cm）<input name="reach_cm" required type="number" step=".1" min="1" max="200"></label>
+<label>截頂排除上限（%）<input name="clipping_limit_pct" required type="number" step=".1" min="0" max="100"></label>
+<label>每配置最低有效完整試次<input name="minimum_valid_trials" required type="number" min="1" max="5"></label>
+<label>確認人代碼<input name="approved_by" required maxlength="60"></label><label>生效範圍<input name="affected_scope" required maxlength="110"></label>
+<label>確認或變更原因<input name="reason" required maxlength="170"></label></div>
+<label><input name="supplemental_pilot_confirmed" type="checkbox" required> 已完成新高度補充前測</label>
+<div id="feasibility" class="inputs"></div><button>確認並鎖定此版本</button></form><p id="qualityState"></p></section>
+<section><h2>個人化座椅</h2><p>上臂自然垂下、屈肘約 90°，調整到肘部與 75.5 cm 桌面大致同高。確認腳底有穩定支撐；正式取料時前臂不靠桌。</p>
+<form id="seatForm"><div class="inputs"><label>受測者<select name="participant_id" id="seatParticipant"></select></label>
+<label>座高（cm）<input name="seat_height_cm" required type="number" step=".1" min="1" max="180"></label>
+<label>坐姿肘高（cm）<input name="elbow_height_cm" required type="number" step=".1" min="1" max="230"></label>
+<label>坐姿肩峰高（cm）<input name="acromion_height_cm" required type="number" step=".1" min="1" max="250"></label>
+<label>取料距離（cm）<input name="reach_distance_cm" required type="number" step=".1" min="1" max="200"></label>
+<label>Williams 序列<select name="sequence" id="seatSequence" required></select></label>
+<label>備註<input name="setup_notes" maxlength="170"></label></div>
+<label><input name="footrest_used" type="checkbox"> 使用腳踏板</label>
+<label><input name="seat_setup_confirmed" type="checkbox" required> 已實測並確認，六配置共用此座高</label>
+<button>保存此受測者設定</button></form><div id="relativeHeights" class="table-wrap"></div></section>
+<section><h2>每配置開始前</h2><form id="preflightForm"><div class="inputs">
+<label>受測者<select name="participant_id" id="preflightParticipant"></select></label><label>配置<select name="condition_id" id="preflightCondition"></select></label>
+<label>日期<input name="date" type="date" required></label><label>貼片 session<input name="session_id" required maxlength="60" pattern="[A-Za-z0-9_-]+"></label>
+<label>共用機位版本<input name="setup_id" required maxlength="40" pattern="[A-Za-z0-9_-]+" value="station-1"></label>
+<label>靜坐基線 FlexVolt 檔<input name="baseline" type="file" accept=".txt,.csv"></label>
+<label>留在 FlexVolt 電腦的原檔名<input name="baseline_file" maxlength="140"></label>
+<label>已核對時長（秒）<input name="baseline_duration_s" type="number" min="10" step=".01"></label></div>
+<label><input name="checked" type="checkbox" required> 已核對座椅、糖果位置、配置、距離、兩機位、貼片與線材</label>
+<button>保存本配置前置紀錄</button></form><div id="baselineFiles" class="actions"></div></section>
+<section><h2>裝置共用設定</h2><p>把同一份設定下載後匯入三台設備。原始基線和錄影另外保留，不會隨設定上傳。</p>
+<div class="actions"><button id="exportStudy">下載研究設定 JSON</button><label>匯入研究設定<input id="importStudy" type="file" accept=".json"></label></div></section>
+</main></body></html>

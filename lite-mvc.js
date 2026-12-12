@@ -8,9 +8,9 @@
     for(const x of rows){const tr=body.insertRow();for(const c of x)tr.insertCell().textContent=c;}
     return t;
   }
-  fetch('mvc_reference.json?v=047').then(r=>{if(!r.ok)throw Error('無法載入固定 MVC 候選');return r.json();}).then(j=>{
-    $('mvcTable').replaceChildren(table(['受測者','肌群','候選 µV','來源日期','狀態','品質旗標'],F.people.flatMap(p=>['AD','UT'].map(m=>{
-      const q=j.participants[p][m];return [p,m,q.value_uV.toFixed(2),q.date,'歷史候選，未經正式驗證',q.flags.join('、')||'待核對'];
+  fetch('mvc_reference.json?v=048').then(r=>{if(!r.ok)throw Error('無法載入正式 MVC 參考值');return r.json();}).then(j=>{
+    $('mvcTable').replaceChildren(table(['受測者','肌群','參考值 µV','來源日期','量測方法','品質旗標'],F.people.flatMap(p=>['AD','UT'].map(m=>{
+      const q=j.participants[p][m];return [p,m,q.value_uV.toFixed(2),q.date,j.methods?.[m]??'未登記方法',q.flags.join('、')||'無已知旗標'];
     }))));
   }).catch(e=>{$('mvcTable').textContent=e.message;});
   function inferredName(path){
@@ -61,7 +61,7 @@
         const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([A.toCSV(data,cols)],{type:'text/csv;charset=utf-8'}));
         a.download=name;a.textContent=name;host.append(a);
       }
-      $('auditStatus').textContent='完成 '+audit.length+' 筆結果。固定候選設定與歷史原始檔保留原樣。';
+      $('auditStatus').textContent='完成 '+audit.length+' 筆結果。定案 MVC 參考值及原始檔已保留。';
     }catch(e){$('auditStatus').textContent=e.message;}
     finally{$('audit').disabled=false;}
   };
